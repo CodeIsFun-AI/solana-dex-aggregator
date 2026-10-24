@@ -52,13 +52,13 @@ Open (PM-Q8, PM-Q9, PM-Q11).
 
 ## 5. Constraints
 
-| ID   | Constraint                                                                                   | Source |
-|------|----------------------------------------------------------------------------------------------|--------|
-| CN-1 | MVP 1 has no smart contracts. It only indexes pools and aggregates swaps.                    | Brief  |
-| CN-2 | Step 2 puts our own contracts on a Solana test network.                                       | Brief  |
-| CN-3 | The DEX list copies the most important DEX sources of Jupiter.                               | Brief  |
-| CN-4 | Preferred backend: Kotlin and Java 25.                                                        | Brief  |
-| CN-5 | Preferred storage and tools, only if needed: PostgreSQL, Elasticsearch, Redis, Kafka. The human wants to confirm each one (PM-Q11). | Brief  |
+| ID   | Constraint                                                                                         | Source |
+|------|----------------------------------------------------------------------------------------------------|--------|
+| CN-1 | MVP 1 has no smart contracts. It only indexes pools and aggregates swaps.                          | Brief  |
+| CN-2 | Step 2 puts our own contracts on a Solana test network.                                            | Brief  |
+| CN-3 | The DEX list copies the most important DEX sources of Jupiter.                                     | Brief  |
+| CN-4 | Preferred backend: Kotlin and Java 25.                                                             | Brief  |
+| CN-5 | Preferred tools, only if needed: PostgreSQL, Elasticsearch, Redis, Kafka. Each needs OK (PM-Q11).  | Brief  |
 
 ---
 
