@@ -21,9 +21,9 @@ Who it is for, and what it is not, is still open (PM-Q1).
 
 ## 2. Business Requirements
 
-| ID   | Requirement                                                                             |
-|------|-----------------------------------------------------------------------------------------|
-| BR-1 | Build a Solana DEX aggregator that copies the most important DEX sources of Jupiter.    |
+| ID   | Requirement                                                                                      |
+|------|--------------------------------------------------------------------------------------------------|
+| BR-1 | Build a Solana DEX aggregator that copies the most important DEX sources of Jupiter.             |
 | BR-2 | Deliver in steps: MVP 1 without contracts, then step 2 with our own contracts on a test network. |
 
 ---
