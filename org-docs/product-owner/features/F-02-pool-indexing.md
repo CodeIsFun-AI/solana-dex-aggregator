@@ -46,9 +46,9 @@ route. Quotes use this data.
    Raydium CPMM, Orca Whirlpools, Meteora DLMM.
 2. Every indexed pool has liquidity above the limit. Pools below the limit are
    not indexed.
-3. The owner changes the liquidity limit and the freshness limit without a
-   code change. After the change, the indexed pools and the freshness follow
-   the new values.
+3. The owner changes the liquidity limit and the freshness limit in the
+   settings, with no code change and no new build. After a restart, the
+   indexed pools and the freshness follow the new values (PD-9).
 4. A new pool above the limit, and a pool that falls below the limit, are
    added or removed while the service runs, with no restart. The Tech Lead
    states in the architecture how long this takes at most.
