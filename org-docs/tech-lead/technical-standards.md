@@ -193,7 +193,8 @@ acceptance-tests/       QA acceptance tests (section 10)
     file `app/src/main/resources/application-acceptance.yaml` points the
     providers to the fake servers and the database to a throwaway database.
     This file and the account snapshots in `acceptance-tests/fixtures/` are
-    made by the indexing tasks that come after research T-001 and T-002.
+    made by the indexing tasks that come after research SOLANADEXA-1 and
+    SOLANADEXA-2.
 * The service listens on `http://localhost:8080`. The web UI is on the same
   address.
 
