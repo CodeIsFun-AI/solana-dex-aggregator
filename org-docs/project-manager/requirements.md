@@ -48,7 +48,7 @@ A **quote** is the route and the output amount for a given input.
 | FR-3  | Write and deploy our own router program on Solana devnet. It runs a whole multi-hop route in one transaction and checks the final minimum output.                 | 2    |
 | FR-4  | Index only pools whose tokens are worth more than a limit in US dollars (default 10,000 USD), plus pools of tokens in a token list. The owner sets both.            | 1    |
 | FR-5  | A route has up to 3 hops. The owner can change this number.                                                                                                       | 1    |
-| FR-6  | Each quote shows how old the pool data is that it uses. The API refuses a quote if the data is older than the limit in NFR-2.                                      | 1    |
+| FR-6  | Each quote uses only pools whose data is within the NFR-2 limit, and shows the age of the oldest pool data in its route. No fresh route: the API refuses the quote. | 1    |
 | FR-7  | A REST API gives quotes.                                                                                                                                          | 1    |
 | FR-8  | A web UI: the user picks two tokens and an amount, and sees the best route and the output amount. No wallet and no swap in step 1.                                | 1    |
 | FR-9  | A comparison tool: for the same input, it gets a quote from Jupiter's public quote API and from ours, and shows the difference.                                   | 1    |
