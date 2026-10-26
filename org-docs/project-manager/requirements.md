@@ -153,7 +153,7 @@ A **quote** is the route and the output amount for a given input.
 | CN-8  | Web UI: React with TypeScript.                                                                             | Owner        |
 | CN-9  | On-chain programs (the step 2 router): Rust, the main language of Solana programs.                         | Owner        |
 | CN-10 | One backend service with a modular design: separate modules with clear borders, not one single module.     | Owner        |
-| CN-11 | Step 1 technologies: Spring Boot 4, Gradle, PostgreSQL, live pool data in memory, Docker Compose.          | Owner        |
+| CN-11 | Step 1 technologies: Spring Boot 4, Gradle, PostgreSQL, live pool data in memory.                          | Owner        |
 
 **Details:**
 
