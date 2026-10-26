@@ -55,5 +55,7 @@ route. Quotes use this data.
 5. While at least one provider works, the data of indexed pools stays within
    the freshness limit (see risk AS-2 in the product plan).
 6. No API call and no web UI page shows token prices.
-7. Automated tests cover the limit (above, below, and a pool that crosses it)
-   and old data.
+7. A token with no price counts as 0 USD. A pool where no token has a price
+   is not indexed (PD-17).
+8. Automated tests cover the limit (above, below, and a pool that crosses it),
+   tokens with no price, and old data.
