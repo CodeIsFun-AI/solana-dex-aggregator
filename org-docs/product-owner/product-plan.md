@@ -100,8 +100,8 @@ feature.
 The Tech Lead checks these assumptions. Its research tasks are in the task
 store (SOLANADEXA-1, SOLANADEXA-2 for AS-2).
 
-| Assumption | Affects                                     | If it is false                                                                     |
-|------------|---------------------------------------------|------------------------------------------------------------------------------------|
-| AS-1       | Step 2 (SOLANADEXA-17, SOLANADEXA-18)       | Step 2 needs another way to test the router. The owner decides again.              |
-| AS-2       | SOLANADEXA-10, SOLANADEXA-11, SOLANADEXA-13 | Data may be older than the NFR-2 limit. The owner must choose a bigger paid plan.  |
-| AS-3       | SOLANADEXA-15                               | SOLANADEXA-15 needs another source to compare with. The owner decides again.       |
+| Assumption | Affects                                     | If it is false                                                                    |
+|------------|---------------------------------------------|-----------------------------------------------------------------------------------|
+| AS-1       | Step 2 (SOLANADEXA-17, SOLANADEXA-18)       | Step 2 needs another way to test the router. The owner decides again.             |
+| AS-2       | SOLANADEXA-10, SOLANADEXA-11, SOLANADEXA-13 | Data may be older than the NFR-2 limit. The owner must choose a bigger paid plan. |
+| AS-3       | SOLANADEXA-15                               | SOLANADEXA-15 needs another source to compare with. The owner decides again.      |
