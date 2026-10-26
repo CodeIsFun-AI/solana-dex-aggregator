@@ -59,8 +59,26 @@ A **quote** is the route and the output amount for a given input.
 | FR-14 | The API builds an unsigned swap transaction through our router. The user's wallet signs it.                                                                       | 2    |
 | FR-15 | The web UI connects a wallet (for example Phantom) and runs the swap on devnet.                                                                                   | 2    |
 | FR-16 | Split routes: one swap is split over several routes. This works in the quote engine on mainnet data and in our router on devnet.                                  | 3    |
+| FR-17 | The user picks tokens from those with at least one indexed pool, by symbol or by token address (mint). This applies to the web UI (FR-8) and the REST API (FR-7).   | 1    |
+| FR-18 | The user sets a slippage (default 0.5 %) in the web UI and the API. Minimum output = quoted output minus slippage. A lower real output makes the swap fail.         | 2    |
 
 **Acceptance of step 2:** a multi-hop swap through our router succeeds on devnet.
+
+**Details:**
+
+* **FR-4:** the service uses token prices only inside, for this limit. It
+  does not show them as a product (FX-5). The Tech Lead chooses where the
+  prices come from.
+* **FR-6:** if no route has fresh data, the API refuses the quote with a
+  clear message that the data is too old.
+* **FR-9:** where Jupiter allows it, the tool asks Jupiter to use only the
+  FR-1 DEXes and no split routes, so the comparison is fair. The tool shows
+  both routes, both output amounts, and the difference in percent. In step 1
+  there is no automatic pass or fail: the owner judges the result (BR-4).
+* **FR-18:** slippage is the largest drop in output the user accepts. If the
+  swap fails because of slippage, the user keeps their input tokens and pays
+  only the network fee. The web UI shows that the swap failed because of
+  slippage.
 
 ### Not Included
 
