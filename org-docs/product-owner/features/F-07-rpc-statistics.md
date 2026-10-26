@@ -44,5 +44,5 @@ The owner sees how each RPC provider behaves, and can choose better providers.
 6. No credit count is shown.
 7. A provider that has given no data since the start shows its data delay as
    "not known", and zero for the other numbers (PD-16).
-7. Automated tests cover the counts, the percentiles, the data delay, and the
-   restart.
+8. Automated tests cover the counts, the percentiles, the data delay (also
+   "not known"), and the restart.
