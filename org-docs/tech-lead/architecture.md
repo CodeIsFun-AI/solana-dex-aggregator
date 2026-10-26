@@ -26,7 +26,11 @@ this:
 ```
 
 Pool indexing (section 7) and the Jupiter comparison (section 8.5) are
-finished after the research tasks T-001, T-002, and T-003.
+finished after the research tasks SOLANADEXA-1, SOLANADEXA-2, and SOLANADEXA-23.
+
+Feature IDs: this document may still use the old IDs F-01 to F-07. They are
+SOLANADEXA-10 to SOLANADEXA-16 (PD-18). For example, F-02 AC 4 is
+SOLANADEXA-11 AC 4.
 
 ---
 
