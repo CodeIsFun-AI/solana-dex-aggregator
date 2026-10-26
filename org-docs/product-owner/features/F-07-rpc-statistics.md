@@ -30,7 +30,8 @@ The owner sees how each RPC provider behaves, and can choose better providers.
 
 * **A provider fails:** its error count goes up, and the page still shows it.
 * **A provider was never used**, for example the paid backup: it is shown with
-  zero requests.
+  zero for every number, and its data delay is "not known" (PD-16). As soon
+  as it gives data once, its data delay is a number.
 
 ## Acceptance Criteria
 
