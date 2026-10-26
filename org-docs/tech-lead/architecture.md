@@ -519,7 +519,7 @@ different from this table, ask the Tech Lead.
 
 ### 7.2 Decided After Research
 
-Research T-001 and T-002 decide, with new ADRs: how pools are found, how often
+Research SOLANADEXA-1 and SOLANADEXA-2 decide, with new ADRs: how pools are found, how often
 and by which calls pool data is refreshed, the exact price rule, the database
 tables, the acceptance test setup (technical standards 10), and the most time
 each of these can take:
