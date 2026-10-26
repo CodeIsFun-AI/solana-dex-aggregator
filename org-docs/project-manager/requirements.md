@@ -1,7 +1,6 @@
 # Requirements — Solana DEX Aggregator
 
-Status: **Draft.** This holds only what the brief (`00-brief.md`) already decides.
-The rest waits for the human's answers in `open-questions.md`.
+Status: **Confirmed by the owner on 2026-10-26.**
 
 ---
 
@@ -11,66 +10,122 @@ A Solana DEX aggregator, modeled on Jupiter. A DEX (decentralized exchange)
 is an on-chain program that holds liquidity pools and swaps tokens. An
 aggregator reads the pools of many DEXes and finds the best way to do a swap.
 
-* MVP 1 indexes the pools of the most important DEXes that Jupiter uses, and
-  aggregates swaps across them. It has no smart contracts of its own.
-* Step 2 adds our own contracts (on-chain programs) on a Solana test network.
+* **Who it is for:** a learning project and internal tool for the owner. It
+  may become a public product later.
+* **Step 1 (MVP 1):** index pools of the main Jupiter DEXes on Solana mainnet,
+  and find the best route for a swap. It gives quotes only. It builds no
+  transactions and has no contracts.
+* **Step 2:** our own router program on Solana devnet, with real swaps signed
+  by the user's wallet.
+* **Step 3:** split routes (one swap split over several routes).
+* **What it is not:** not a full copy of Jupiter. No limit orders, DCA,
+  perpetuals, or token price product. Only Solana is built, but the design
+  allows other chains later.
 
-Who it is for, and what it is not, is still open (PM-Q1).
+A **route** is the list of pools a swap goes through. A **hop** is one pool in
+the route. Example: SOL→USDC is 1 hop; SOL→USDC→BONK is 2 hops.
+A **quote** is the route and the output amount for a given input.
 
 ---
 
 ## 2. Business Requirements
 
-| ID   | Requirement                                                                                      |
-|------|--------------------------------------------------------------------------------------------------|
-| BR-1 | Build a Solana DEX aggregator that copies the most important DEX sources of Jupiter.             |
-| BR-2 | Deliver in steps: MVP 1 without contracts, then step 2 with our own contracts on a test network. |
+| ID   | Requirement                                                                                                  |
+|------|--------------------------------------------------------------------------------------------------------------|
+| BR-1 | Build a Solana DEX aggregator that copies the most important DEX sources of Jupiter and its swap quote and route. |
+| BR-2 | Deliver in steps: step 1 (MVP 1) quotes without contracts, step 2 our router on devnet, step 3 split routes.  |
+| BR-3 | The product is a learning project and internal tool first. It may become public later.                      |
+| BR-4 | The owner can check that our quotes are correct by comparing them with Jupiter.                              |
 
 ---
 
 ## 3. Functional Requirements
 
-| ID   | Requirement                                                        | Step  |
-|------|--------------------------------------------------------------------|-------|
-| FR-1 | Index the pools of the chosen DEXes (list open: PM-Q3, PM-Q7).     | MVP 1 |
-| FR-2 | Aggregate swaps across the indexed pools (meaning open: PM-Q2).    | MVP 1 |
-| FR-3 | Write and deploy our own contracts on a Solana test network.       | 2     |
+| ID    | Requirement                                                                                                                                                       | Step |
+|-------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------|------|
+| FR-1  | Index the pools of these DEXes on Solana mainnet-beta: Raydium AMM v4, Raydium CLMM, Raydium CPMM, Orca Whirlpools, Meteora DLMM.                                  | 1    |
+| FR-2  | Give a quote for an exact input amount: the best route and the output amount. Best route = the most output tokens after all pool fees. Network fees are not counted. | 1    |
+| FR-3  | Write and deploy our own router program on Solana devnet. It runs a whole multi-hop route in one transaction and checks the final minimum output.                 | 2    |
+| FR-4  | Index only pools above a liquidity limit, plus pools of tokens in a token list. The owner sets the limit and the list.                                             | 1    |
+| FR-5  | A route has up to 3 hops. The owner can change this number.                                                                                                       | 1    |
+| FR-6  | Each quote shows how old the pool data is that it uses. The API refuses a quote if the data is older than the limit in NFR-2.                                      | 1    |
+| FR-7  | A REST API gives quotes.                                                                                                                                          | 1    |
+| FR-8  | A web UI: the user picks two tokens and an amount, and sees the best route and the output amount. No wallet and no swap in step 1.                                | 1    |
+| FR-9  | A comparison tool: for the same input, it gets a quote from Jupiter's public quote API and from ours, and shows the difference.                                   | 1    |
+| FR-10 | Read chain data from several free RPC providers, with a paid provider as backup. If one provider fails, the service uses another.                                 | 1    |
+| FR-11 | Statistics for each RPC provider: number of requests, errors, response time (80th, 90th, 95th, 99th percentile), data delay, and credits used. Shown in the API and the web UI. | 1    |
+| FR-12 | A simple rate limit on the API.                                                                                                                                   | 1    |
+| FR-13 | Create our own test pools on devnet with the FR-1 DEX programs, where those programs exist on devnet. The indexer also reads these devnet pools.                  | 2    |
+| FR-14 | The API builds an unsigned swap transaction through our router. The user's wallet signs it.                                                                       | 2    |
+| FR-15 | The web UI connects a wallet (for example Phantom) and runs the swap on devnet.                                                                                   | 2    |
+| FR-16 | Split routes: one swap is split over several routes. This works in the quote engine on mainnet data and in our router on devnet.                                  | 3    |
+
+**Acceptance of step 2:** a multi-hop swap through our router succeeds on devnet.
 
 ### Not Included
 
-| ID   | Not included                          | Why                    |
-|------|---------------------------------------|------------------------|
-| FX-1 | Our own on-chain contracts in MVP 1.  | The brief says so.     |
+| ID    | Not included                                                                         | Why                                                         |
+|-------|--------------------------------------------------------------------------------------|-------------------------------------------------------------|
+| FX-1  | Our own on-chain contracts in step 1.                                                | The brief says so.                                          |
+| FX-2  | Swap transactions in step 1. Step 1 gives quotes only.                               | Owner decision.                                             |
+| FX-3  | "Exact output" swaps (the user says how much they get) in step 1.                    | Owner decision. Step 1 supports only exact input.           |
+| FX-4  | Network fees in the best route choice in step 1.                                     | Owner decision.                                             |
+| FX-5  | Limit orders, DCA (buying in small parts over time), perpetuals, token lists and token prices as a product. | Owner decision, for steps 1 and 2.       |
+| FX-6  | Our own DEX or pools on mainnet. Step 2 has only the router and test pools on devnet. | Owner decision.                                            |
+| FX-7  | A wallet in the web UI in step 1.                                                    | Owner decision. It comes in step 2 (FR-15).                 |
+| FX-8  | Platform fee, user accounts, API keys.                                               | Owner decision.                                             |
+| FX-9  | Other chains, such as EVM chains. Only the design allows them (NFR-3).               | Owner decision.                                             |
+| FX-10 | Split routes before step 3.                                                          | Owner decision.                                             |
+| FX-11 | Analysis of past swaps.                                                              | Future improvement, step 4 or later. Its scope is not defined yet. |
+| FX-12 | A check of the RPC budget in step 1.                                                 | Owner decision.                                             |
+| FX-13 | Elasticsearch in step 1.                                                             | Not needed: there is no full-text search.                   |
 
 ---
 
 ## 4. Non-Functional Requirements
 
-Open (PM-Q8, PM-Q9, PM-Q11).
+| ID    | Requirement                                                                                                                         |
+|-------|-------------------------------------------------------------------------------------------------------------------------------------|
+| NFR-1 | Speed: the API returns a quote in less than 500 ms for 95 of 100 requests, on a local machine.                                      |
+| NFR-2 | Freshness: pool data is at most 10 seconds old. The owner can change this limit.                                                   |
+| NFR-3 | Extensibility: adding a new chain (for example an EVM chain) or a new DEX does not need changes in the routing core.               |
+| NFR-4 | Security: the server holds no private keys, in any step. Only the user's wallet signs.                                             |
+| NFR-5 | Configuration: the owner changes the liquidity limit, token list, hop limit, freshness limit, and RPC providers without code changes. |
+| NFR-6 | Availability: if one RPC provider fails, the service keeps working with another one (FR-10).                                       |
+| NFR-7 | The whole system runs locally with Docker Compose.                                                                                  |
 
 ---
 
 ## 5. Constraints
 
-| ID   | Constraint                                                                                         | Source |
-|------|----------------------------------------------------------------------------------------------------|--------|
-| CN-1 | MVP 1 has no smart contracts. It only indexes pools and aggregates swaps.                          | Brief  |
-| CN-2 | Step 2 puts our own contracts on a Solana test network.                                            | Brief  |
-| CN-3 | The DEX list copies the most important DEX sources of Jupiter.                                     | Brief  |
-| CN-4 | Preferred backend: Kotlin and Java 25.                                                             | Brief  |
-| CN-5 | Preferred tools, only if needed: PostgreSQL, Elasticsearch, Redis, Kafka. Each needs OK (PM-Q11).  | Brief  |
+| ID   | Constraint                                                                                                        | Source |
+|------|-------------------------------------------------------------------------------------------------------------------|--------|
+| CN-1 | Step 1 has no smart contracts. It only indexes pools and finds routes ("aggregating" means routing, FR-2).        | Brief  |
+| CN-2 | Step 2 puts our own contracts on a Solana test network: devnet.                                                   | Brief, owner |
+| CN-3 | The DEX list copies the most important DEX sources of Jupiter (FR-1).                                             | Brief  |
+| CN-4 | Backend: Kotlin and Java 25.                                                                                      | Brief, owner |
+| CN-5 | Tools: PostgreSQL and Redis. Kafka only if needed. No Elasticsearch in step 1 (FX-13).                            | Brief, owner |
+| CN-6 | Step 1 reads Solana mainnet-beta.                                                                                 | Owner  |
+| CN-7 | Only Solana is built.                                                                                             | Owner  |
 
 ---
 
 ## 6. Assumptions
 
-None yet. We do not assume missing requirements; they are in `open-questions.md`.
+The Tech Lead checks these before they are final. If one is false, the Tech
+Lead tells the Product Owner, and the Project Manager asks the owner again.
+
+| ID   | Assumption                                                                                                   | If false                                   |
+|------|--------------------------------------------------------------------------------------------------------------|--------------------------------------------|
+| AS-1 | The FR-1 DEX programs, or enough of them, exist on devnet, so we can create test pools there (FR-13).        | Step 2 needs another way to test the router. |
+| AS-2 | Free RPC plans plus a paid backup can keep pool data within the NFR-2 limit.                                 | The owner must choose a bigger paid plan.  |
+| AS-3 | Jupiter's public quote API can be used for the comparison tool (FR-9).                                       | FR-9 needs another source to compare with. |
 
 ---
 
 ## 7. Stakeholders
 
-| Stakeholder | Role                                         |
-|-------------|----------------------------------------------|
-| The owner   | Asks for the product and decides its scope.  |
-| End users   | Open (PM-Q1).                                |
+| Stakeholder | Role                                                                    |
+|-------------|-------------------------------------------------------------------------|
+| The owner   | Asks for the product, decides its scope, and is the first user.         |
+| End users   | The owner and internal users for now. Maybe public users later (BR-3).  |
