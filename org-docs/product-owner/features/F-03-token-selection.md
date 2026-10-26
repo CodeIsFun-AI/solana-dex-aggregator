@@ -21,7 +21,9 @@ user pick the right one.
    address (mint).
 2. Only tokens with at least one indexed pool can be found.
 3. A symbol search shows every matching token, each with its symbol and mint.
-   The user picks one.
+   The user picks one. A token matches when its symbol is the same as the
+   text, ignoring upper and lower case (PD-12). Example: "usdc" finds "USDC";
+   "USD" does not find "USDC". The symbol is the one in the token's chain data.
 4. An address search shows exactly one token.
 5. The REST API gives the same results as the web UI.
 
