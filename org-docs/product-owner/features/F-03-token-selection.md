@@ -1,0 +1,42 @@
+# F-03 — Token Selection
+
+| Field        | Value                         |
+|--------------|-------------------------------|
+| Epic         | E-3 Quotes                    |
+| Requirements | FR-17, FR-7, FR-8             |
+| Priority     | High                          |
+| Depends on   | F-02                          |
+| Actors       | The user (the owner or an internal user) |
+
+## Value
+
+The user must name the two tokens of a swap. Many tokens use the same symbol,
+so a wrong pick gives a quote for a different token. This feature helps the
+user pick the right one.
+
+## Behaviour
+
+1. The user searches for a token by symbol (for example "USDC") or by token
+   address (mint).
+2. Only tokens with at least one indexed pool can be found.
+3. A symbol search shows every matching token, each with its symbol and mint.
+   The user picks one.
+4. An address search shows exactly one token.
+5. The REST API gives the same results as the web UI.
+
+## Error and Edge Cases
+
+* **No token matches the address**, or the token has no indexed pool: the user
+  sees a clear "token not found" message.
+* **No token matches the symbol:** the user sees an empty result.
+
+## Acceptance Criteria
+
+1. A symbol shared by several tokens with indexed pools returns all of them,
+   each with its mint.
+2. A token with no indexed pool is never returned, by symbol or by address.
+3. The address of a token with an indexed pool returns exactly that token.
+4. An unknown address, or the address of a token with no indexed pool, returns
+   a clear "token not found" message.
+5. The web UI and the REST API return the same tokens for the same search.
+6. Automated tests cover cases 1 to 5.
