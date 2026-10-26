@@ -173,6 +173,7 @@ A **quote** is the route and the output amount for a given input.
   memory" means the service keeps the current pool data in its own memory.
   Redis and Kafka are not used in step 1, because one service has nothing to
   share or send between services. They can be added later by CN-5.
+  On 2026-10-27 the owner removed Docker Compose from this list (NFR-7).
 
 ---
 
