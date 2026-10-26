@@ -22,6 +22,12 @@ gives the most output, and how much.
    with no more hops than the hop limit (FR-5, default 3).
 3. It picks the route with the most output tokens after all pool fees.
    Network fees are not counted (FX-4).
+   * Some tokens (Token-2022 tokens with a "transfer fee") take a fee each
+     time they move. The quote takes this fee from the output amount, and
+     the best route counts it, so the output is what the user really gets
+     (PD-11).
+   * A route whose pools cannot take the whole input amount is not used
+     (PD-15).
 4. The quote shows:
    * the route: for each hop, the DEX, the pool, and the tokens in and out;
    * the input amount and the output amount;
