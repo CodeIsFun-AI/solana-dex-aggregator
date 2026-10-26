@@ -4,7 +4,7 @@
 |--------------|---------------------------------------------------------|
 | Epic         | E-3 Quotes                                              |
 | Requirements | FR-2, FR-5, FR-6, FR-7, NFR-1, NFR-2, NFR-3, FX-3, FX-4  |
-| Decisions    | PD-2, PD-3                                              |
+| Decisions    | PD-2, PD-3, PD-9, PD-10, PD-11, PD-14, PD-15            |
 | Priority     | High                                                    |
 | Depends on   | F-02, F-03                                              |
 | Actors       | An API client (the web UI, a script of the owner)       |
