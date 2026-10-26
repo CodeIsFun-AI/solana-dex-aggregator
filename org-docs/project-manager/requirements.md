@@ -77,6 +77,19 @@ A **quote** is the route and the output amount for a given input.
   FR-1 DEXes and no split routes, so the comparison is fair. The tool shows
   both routes, both output amounts, and the difference in percent. In step 1
   there is no automatic pass or fail: the owner judges the result (BR-4).
+* **FR-11:**
+  * **Data delay** of a provider: how far its newest data is behind the
+    newest data from all providers, in seconds.
+  * The service counts requests only. It does not count RPC credits (FX-16).
+  * All numbers are counted from the start of the service. They start again
+    from zero after a restart.
+* **FR-17:** many tokens use the same symbol. Example: many tokens call
+  themselves "USDC".
+  * A search by symbol shows every matching token that has an indexed pool,
+    each with its token address (mint). The user picks one. The API returns
+    all matches in the same way.
+  * A search by token address gives exactly one token, or a clear "token not
+    found" message.
 * **FR-18:** slippage is the largest drop in output the user accepts. If the
   swap fails because of slippage, the user keeps their input tokens and pays
   only the network fee. The web UI shows that the swap failed because of
