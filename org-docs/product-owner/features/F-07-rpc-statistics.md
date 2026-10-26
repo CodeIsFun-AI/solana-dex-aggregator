@@ -4,6 +4,7 @@
 |--------------|-------------------------------|
 | Epic         | E-1 Chain Data Access         |
 | Requirements | FR-11, FX-12, FX-16           |
+| Decisions    | PD-9, PD-16                   |
 | Priority     | Medium                        |
 | Depends on   | F-01, F-05                    |
 | Actors       | The owner                     |
