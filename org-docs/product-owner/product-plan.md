@@ -134,7 +134,7 @@ the step works without it, but it is still part of the step.
 | F-07 | Feature  | E-1  | RPC provider statistics                | FR-11        | `features/F-07-rpc-statistics.md`     | 1    | Medium   | F-01, F-05       | Ready                  |
 | F-08 | Feature  | E-6  | Devnet test pools and their indexing   | FR-13        | —                                     | 2    | High     | Step 1, R-01     | Not defined yet (PD-1) |
 | F-09 | Feature  | E-6  | Router program with minimum output     | FR-3         | —                                     | 2    | High     | F-08             | Not defined yet (PD-1) |
-| F-10 | Feature  | E-6  | Unsigned swap transaction with slippage | FR-14, FR-18 | —                                    | 2    | High     | F-09             | Not defined yet (PD-1) |
+| F-10 | Feature  | E-6  | Unsigned swap transaction, slippage    | FR-14, FR-18 | —                                     | 2    | High     | F-09             | Not defined yet (PD-1) |
 | F-11 | Feature  | E-6  | Wallet swap in the web UI              | FR-15, FR-18 | —                                     | 2    | High     | F-10             | Not defined yet (PD-1) |
 | F-12 | Feature  | E-7  | Split route quotes on mainnet data     | FR-16        | —                                     | 3    | High     | Step 2           | Not defined yet (PD-1) |
 | F-13 | Feature  | E-7  | Split routes in our router on devnet   | FR-16        | —                                     | 3    | High     | F-12             | Not defined yet (PD-1) |
