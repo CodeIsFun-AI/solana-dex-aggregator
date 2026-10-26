@@ -32,6 +32,13 @@ user pick the right one.
 * **No token matches the address**, or the token has no indexed pool: the user
   sees a clear "token not found" message.
 * **No token matches the symbol:** the user sees an empty result.
+* **A token has no symbol in its chain data:** the user finds it only by its
+  address. It is shown with its mint and an empty symbol (PD-13).
+* **After a restart:** the search works with the tokens known before the
+  restart (PD-10).
+* **The very first start:** until the first indexing ends, every search finds
+  nothing: "token not found" by address, an empty result by symbol (PD-10).
+  The Tech Lead states in the architecture how long this takes at most.
 
 ## Acceptance Criteria
 
