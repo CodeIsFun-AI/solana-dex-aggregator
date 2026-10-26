@@ -18,7 +18,10 @@ route. Quotes use this data.
 
 1. The service finds the pools of the FR-1 DEXes on Solana mainnet-beta.
 2. It indexes every pool whose liquidity is above the limit (FR-4, default
-   10,000 USD), whatever its tokens are.
+   10,000 USD), whatever its tokens are. A token with no US dollar price
+   counts as 0 USD in the liquidity (PD-17). So a pool where no token has a
+   price is never indexed. Example: a pool with 6,000 USD of SOL and 1 million
+   of a token with no price counts as 6,000 USD.
 3. It keeps the data of each indexed pool within the freshness limit (NFR-2,
    default 10 seconds).
 4. The set of indexed pools follows the chain while the service runs: a new
