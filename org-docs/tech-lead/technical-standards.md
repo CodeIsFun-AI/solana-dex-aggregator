@@ -164,11 +164,12 @@ acceptance-tests/       QA acceptance tests (section 10)
 ## 9. Git
 
 * Main branch: `main`.
-* A task branch is made from `main` and named `task/T-NNN-short-name`, for
-  example `task/T-013-core-market-model`.
-* A research branch is named `research/T-NNN-short-name`. It is **never**
+* A task branch is made from `main` and named `task/<task ID>-short-name`,
+  with the ID from the task store, for example
+  `task/SOLANADEXA-35-core-market-model`.
+* A research branch is named `research/<task ID>-short-name`. It is **never**
   merged. Its code is thrown away.
-* Commit messages start with the task ID: `T-013: add market snapshot`.
+* Commit messages start with the task ID: `SOLANADEXA-35: add market snapshot`.
 * After the Reviewer and QA pass a task, the Developer merges the task branch
   into `main` with `git merge --no-ff`, then deletes the task branch.
 * `.gitignore` lists at least: build output, `node_modules/`, `web/dist/`,
