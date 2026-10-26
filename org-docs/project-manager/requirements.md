@@ -53,7 +53,7 @@ A **quote** is the route and the output amount for a given input.
 | FR-8  | A web UI: the user picks two tokens and an amount, and sees the best route and the output amount. No wallet and no swap in step 1.                                | 1    |
 | FR-9  | A comparison tool, in the web UI and the API: for one token pair and one amount, it gets a quote from Jupiter's quote API and from ours, and shows the difference. | 1    |
 | FR-10 | Read chain data from several free RPC providers, with a paid provider as backup. If one provider fails, the service uses another.                                 | 1    |
-| FR-11 | Statistics for each RPC provider: number of requests, errors, response time (80th, 90th, 95th, 99th percentile), data delay, and credits used. Shown in the API and the web UI. | 1    |
+| FR-11 | Statistics for each RPC provider: number of requests, errors, response time (80th, 90th, 95th, 99th percentile), and data delay. Shown in the API and the web UI.    | 1    |
 | FR-12 | Removed. Rate limiting is not part of steps 1 to 3 (FX-14).                                                                                                       | —    |
 | FR-13 | Create our own test pools on devnet with the FR-1 DEX programs, where those programs exist on devnet. The indexer also reads these devnet pools.                  | 2    |
 | FR-14 | The API builds an unsigned swap transaction through our router. The user's wallet signs it.                                                                       | 2    |
