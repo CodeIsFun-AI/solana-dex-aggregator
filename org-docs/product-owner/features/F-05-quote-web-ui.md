@@ -27,6 +27,10 @@ uses step 1.
 
 * Every error case of F-04 is shown on the page as its clear message. The page
   does not show a route or an amount then.
+* An amount with more decimal places than the token allows gets the "Amount
+  not valid" message (PD-14).
+* A token with no symbol is shown by its mint, in the token search and in the
+  route (PD-13).
 * There is no wallet connection and no swap button (FX-7).
 
 ## Acceptance Criteria
