@@ -640,8 +640,8 @@ Defined after research SOLANADEXA-23 (AS-3).
 | `/`      | Quote                        | F-05    |
 | `/stats` | RPC provider statistics      | F-07    |
 
-* A link bar at the top links the pages. The comparison page (F-06) is added
-  after T-003.
+* A link bar at the top links the pages. The comparison page (SOLANADEXA-15)
+  is added after research SOLANADEXA-23.
 * The backend serves the built files. A path that is not under `/api` and is
   not a file gives `index.html`, so that page addresses work when typed.
 * The UI calls only the API of section 8.
