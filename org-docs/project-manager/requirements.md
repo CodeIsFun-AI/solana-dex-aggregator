@@ -46,7 +46,7 @@ A **quote** is the route and the output amount for a given input.
 | FR-1  | Index the pools of these DEXes on Solana mainnet-beta: Raydium AMM v4, Raydium CLMM, Raydium CPMM, Orca Whirlpools, Meteora DLMM.                                  | 1    |
 | FR-2  | Give a quote for an exact input amount: the best route and the output amount. Best route = the most output tokens after all pool fees. Network fees are not counted. | 1    |
 | FR-3  | Write and deploy our own router program on Solana devnet. It runs a whole multi-hop route in one transaction and checks the final minimum output.                 | 2    |
-| FR-4  | Index only pools above a liquidity limit, plus pools of tokens in a token list. The owner sets the limit and the list.                                             | 1    |
+| FR-4  | Index only pools whose tokens are worth more than a limit in US dollars (default 10,000 USD), plus pools of tokens in a token list. The owner sets both.            | 1    |
 | FR-5  | A route has up to 3 hops. The owner can change this number.                                                                                                       | 1    |
 | FR-6  | Each quote shows how old the pool data is that it uses. The API refuses a quote if the data is older than the limit in NFR-2.                                      | 1    |
 | FR-7  | A REST API gives quotes.                                                                                                                                          | 1    |
