@@ -49,4 +49,10 @@ user pick the right one.
 4. An unknown address, or the address of a token with no indexed pool, returns
    a clear "token not found" message.
 5. The web UI and the REST API return the same tokens for the same search.
-6. Automated tests cover cases 1 to 5.
+6. A symbol search ignores upper and lower case, and finds only the same
+   symbol, not a symbol that starts with the text (PD-12).
+7. A token with no symbol is found by its address, never by a symbol search,
+   and is shown with its mint and an empty symbol (PD-13).
+8. Right after a restart, the search finds the same tokens as before the
+   restart (PD-10).
+9. Automated tests cover cases 1 to 8.
