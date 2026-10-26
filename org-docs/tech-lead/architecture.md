@@ -469,7 +469,7 @@ Interface `DexAdapter`, one per DEX:
 * A pool that cannot swap now (disabled, not open yet, wrong state) gives a
   build failure. It is not published.
 * Finding all pool addresses (discovery) is **not** in this contract yet. It is
-  added after research T-001.
+  added after research SOLANADEXA-1.
 
 ### 6.5 The Five DEXes
 
