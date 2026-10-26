@@ -4,6 +4,7 @@
 |--------------|-------------------------------|
 | Epic         | E-3 Quotes                    |
 | Requirements | FR-17, FR-7, FR-8             |
+| Decisions    | PD-10, PD-12, PD-13           |
 | Priority     | High                          |
 | Depends on   | F-02                          |
 | Actors       | The user (the owner or an internal user) |
