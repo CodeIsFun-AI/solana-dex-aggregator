@@ -97,6 +97,7 @@ A **quote** is the route and the output amount for a given input.
 | FX-11 | Analysis of past swaps.                                                              | Future improvement, step 4 or later. Its scope is not defined yet. |
 | FX-12 | A check of the RPC budget in step 1.                                                 | Owner decision.                                             |
 | FX-13 | Elasticsearch in step 1.                                                             | Not needed: there is no full-text search.                   |
+| FX-14 | A rate limit on the API, in steps 1 to 3.                                            | Owner decision. It is a production issue.                   |
 
 ---
 
