@@ -4,7 +4,7 @@
 |--------------|-------------------------------|
 | Epic         | E-4 Quote Web UI              |
 | Requirements | FR-8, FR-17, FX-7             |
-| Decisions    | PD-4                          |
+| Decisions    | PD-4, PD-13, PD-14            |
 | Priority     | High                          |
 | Depends on   | F-03, F-04                    |
 | Actors       | The user (the owner or an internal user) |
