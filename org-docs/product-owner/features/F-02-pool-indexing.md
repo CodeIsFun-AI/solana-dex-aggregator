@@ -4,6 +4,7 @@
 |--------------|-------------------------------|
 | Epic         | E-2 Pool Indexing             |
 | Requirements | FR-1, FR-4, NFR-2, NFR-5, FX-5, FX-15 |
+| Decisions    | PD-9, PD-10, PD-17            |
 | Priority     | High                          |
 | Depends on   | F-01                          |
 | Actors       | The owner (sets the limits); the service |
