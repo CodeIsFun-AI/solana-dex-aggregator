@@ -1,7 +1,8 @@
 # Requirements — Solana DEX Aggregator
 
 Status: **Confirmed by the owner on 2026-10-26.** Technology constraints
-(CN-4, CN-5, CN-8 to CN-11) confirmed on 2026-10-27.
+(CN-4, CN-5, CN-8 to CN-11) confirmed on 2026-10-27. NFR-7 changed on
+2026-10-27 (no Docker Compose).
 
 ---
 
