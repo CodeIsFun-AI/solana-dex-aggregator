@@ -70,8 +70,13 @@ The exact message text is free; each case must be easy to tell apart.
    the freshness limit.
 6. Each error case in the table above gives its own clear message.
 7. Only exact input quotes are offered.
-8. On a local machine, 95 of 100 quote requests are answered in less than
-   500 ms (NFR-1). The Tech Lead states the test load and the token pairs.
-9. The Tech Lead and the Reviewer confirm that a new DEX or a new chain can be
-   added with no change in the routing core (NFR-3).
-10. Automated tests cover criteria 1 to 7.
+8. For a token with a transfer fee, the output amount is after that fee, and
+   the best route is chosen with it (PD-11).
+9. A route whose pools cannot take the whole amount is never chosen. When no
+   fresh route can take it, the quote is refused with "Not enough liquidity"
+   (PD-15).
+10. On a local machine, 95 of 100 quote requests are answered in less than
+    500 ms (NFR-1). The Tech Lead states the test load and the token pairs.
+11. The Tech Lead and the Reviewer confirm that a new DEX or a new chain can
+    be added with no change in the routing core (NFR-3).
+12. Automated tests cover criteria 1 to 9.
