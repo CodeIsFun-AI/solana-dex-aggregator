@@ -41,7 +41,10 @@ Each case gives a clear message, and each message is different:
 |--------------------------------------------------------------|--------------------------|--------|
 | Routes exist, but none has fresh data                        | "Data too old"           | FR-6   |
 | No route connects the two tokens within the hop limit        | "No route found"         | PD-2   |
+| Fresh routes exist, but none can take the whole amount       | "Not enough liquidity"   | PD-15  |
 | Amount is zero, below zero, or not a number                  | "Amount not valid"       | PD-3   |
+| Amount has more decimal places than the token allows         | "Amount not valid"       | PD-14  |
+| Amount is larger than the token can hold                     | "Amount not valid"       | PD-14  |
 | Input and output token are the same                          | "Same token"             | PD-3   |
 | A token is not found                                         | "Token not found"        | F-03   |
 
