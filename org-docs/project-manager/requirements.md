@@ -134,15 +134,38 @@ A **quote** is the route and the output amount for a given input.
 
 ## 5. Constraints
 
-| ID   | Constraint                                                                                                        | Source |
-|------|-------------------------------------------------------------------------------------------------------------------|--------|
-| CN-1 | Step 1 has no smart contracts. It only indexes pools and finds routes ("aggregating" means routing, FR-2).        | Brief  |
-| CN-2 | Step 2 puts our own contracts on a Solana test network: devnet.                                                   | Brief, owner |
-| CN-3 | The DEX list copies the most important DEX sources of Jupiter (FR-1).                                             | Brief  |
-| CN-4 | Backend: Kotlin and Java 25.                                                                                      | Brief, owner |
-| CN-5 | Tools: PostgreSQL and Redis. Kafka only if needed. No Elasticsearch in step 1 (FX-13).                            | Brief, owner |
-| CN-6 | Step 1 reads Solana mainnet-beta.                                                                                 | Owner  |
-| CN-7 | Only Solana is built.                                                                                             | Owner  |
+| ID    | Constraint                                                                                                 | Source       |
+|-------|------------------------------------------------------------------------------------------------------------|--------------|
+| CN-1  | Step 1 has no smart contracts. It only indexes pools and finds routes ("aggregating" means routing, FR-2). | Brief        |
+| CN-2  | Step 2 puts our own contracts on a Solana test network: devnet.                                            | Brief, owner |
+| CN-3  | The DEX list copies the most important DEX sources of Jupiter (FR-1).                                      | Brief        |
+| CN-4  | Backend: Kotlin on Java 25. Kotlin is used only for the backend.                                           | Brief, owner |
+| CN-5  | Preferred tools, used only when the system needs them. Details below.                                      | Brief, owner |
+| CN-6  | Step 1 reads Solana mainnet-beta.                                                                          | Owner        |
+| CN-7  | Only Solana is built.                                                                                      | Owner        |
+| CN-8  | Web UI: React with TypeScript.                                                                             | Owner        |
+| CN-9  | On-chain programs (the step 2 router): Rust, the main language of Solana programs.                         | Owner        |
+| CN-10 | One backend service with a modular design: separate modules with clear borders, not one single module.     | Owner        |
+| CN-11 | Step 1 technologies: Spring Boot 4, Gradle, PostgreSQL, live pool data in memory, Docker Compose.          | Owner        |
+
+**Details:**
+
+* **CN-5:** these are the owner's preferred tools. A tool is used only when the
+  system needs that kind of tool. Then the preferred tool is used, not another
+  one of the same kind.
+  * Database: PostgreSQL.
+  * Cache: Redis.
+  * Message queue: Kafka. Example: if a message queue is needed, use Kafka,
+    not RabbitMQ or ActiveMQ.
+  * Search: Elasticsearch. Not used in step 1 (FX-13).
+* **CN-9:** the Tech Lead chooses the framework for the program, for example
+  Anchor.
+* **CN-10:** each inner part, for example RPC access, pool indexing, and
+  quotes, is its own module. The Tech Lead chooses the modules.
+* **CN-11:** the owner approved this list on 2026-10-27. "Live pool data in
+  memory" means the service keeps the current pool data in its own memory.
+  Redis and Kafka are not used in step 1, because one service has nothing to
+  share or send between services. They can be added later by CN-5.
 
 ---
 
