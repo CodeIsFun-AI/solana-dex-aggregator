@@ -113,6 +113,8 @@ A **quote** is the route and the output amount for a given input.
 | FX-12 | A check of the RPC budget in step 1.                                                 | Owner decision.                                             |
 | FX-13 | Elasticsearch in step 1.                                                             | Not needed: there is no full-text search.                   |
 | FX-14 | A rate limit on the API, in steps 1 to 3.                                            | Owner decision. It is a production issue.                   |
+| FX-15 | A token list to choose pools for indexing. Only the liquidity limit decides.         | Owner decision (FR-4).                                      |
+| FX-16 | Counting RPC credits used in step 1. FR-11 counts requests only.                     | Owner decision.                                             |
 
 ---
 
