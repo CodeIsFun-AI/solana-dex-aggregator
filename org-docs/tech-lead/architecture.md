@@ -623,7 +623,7 @@ Section 7 is finished then.
 
 ### 8.5 Jupiter Comparison
 
-Defined after research T-003.
+Defined after research SOLANADEXA-23 (AS-3).
 
 ---
 
