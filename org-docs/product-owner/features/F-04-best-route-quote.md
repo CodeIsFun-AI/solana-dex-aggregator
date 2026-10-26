@@ -62,7 +62,8 @@ The exact message text is free; each case must be easy to tell apart.
    cover 1-hop, 2-hop, and 3-hop best routes.
 2. Network fees do not change the chosen route.
 3. No quote has more hops than the hop limit. When the owner sets the limit to
-   1, only direct pools are used. The owner changes it without a code change.
+   1, only direct pools are used. The owner changes it in the settings, with
+   no code change and no new build; it applies after a restart (PD-9).
 4. A pool with data older than the freshness limit is never in a route. When a
    fresh route exists, the quote uses it, even if an old pool would give more.
 5. Every quote shows the age of its oldest pool data, and that age is within
