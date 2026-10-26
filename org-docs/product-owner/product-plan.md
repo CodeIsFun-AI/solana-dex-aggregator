@@ -122,22 +122,22 @@ The Tech Lead checks these assumptions (backlog item R-01).
 Priority is inside the step. High: the step does not work without it. Medium:
 the step works without it, but it is still part of the step.
 
-| Item | Type     | Epic | Title                                    | Feature file                         | Step | Priority | Depends on       | Status                     |
-|------|----------|------|------------------------------------------|--------------------------------------|------|----------|------------------|----------------------------|
-| R-01 | Research | —    | Check assumptions AS-1, AS-2, AS-3       | —                                    | 1    | High     | —                | Ready (Tech Lead)          |
-| F-01 | Feature  | E-1  | RPC provider failover                    | `features/F-01-rpc-failover.md`      | 1    | High     | —                | Ready                      |
-| F-02 | Feature  | E-2  | Pool indexing                            | `features/F-02-pool-indexing.md`     | 1    | High     | F-01             | Ready                      |
-| F-03 | Feature  | E-3  | Token selection                          | `features/F-03-token-selection.md`   | 1    | High     | F-02             | Ready                      |
-| F-04 | Feature  | E-3  | Best-route quote in the REST API         | `features/F-04-best-route-quote.md`  | 1    | High     | F-02, F-03       | Ready                      |
-| F-05 | Feature  | E-4  | Quote web UI                             | `features/F-05-quote-web-ui.md`      | 1    | High     | F-03, F-04       | Ready                      |
-| F-06 | Feature  | E-5  | Jupiter comparison                       | `features/F-06-jupiter-comparison.md` | 1   | High     | F-04, F-05, R-01 | Ready                      |
-| F-07 | Feature  | E-1  | RPC provider statistics                  | `features/F-07-rpc-statistics.md`    | 1    | Medium   | F-01, F-05       | Ready                      |
-| F-08 | Feature  | E-6  | Devnet test pools and their indexing (FR-13) | —                                | 2    | High     | Step 1, R-01     | Not defined yet (PD-1)     |
-| F-09 | Feature  | E-6  | Router program, multi-hop with minimum output (FR-3) | —                        | 2    | High     | F-08             | Not defined yet (PD-1)     |
-| F-10 | Feature  | E-6  | Unsigned swap transaction with slippage in the API (FR-14, FR-18) | —           | 2    | High     | F-09             | Not defined yet (PD-1)     |
-| F-11 | Feature  | E-6  | Wallet swap in the web UI (FR-15, FR-18) | —                                    | 2    | High     | F-10             | Not defined yet (PD-1)     |
-| F-12 | Feature  | E-7  | Split route quotes on mainnet data (FR-16) | —                                  | 3    | High     | Step 2           | Not defined yet (PD-1)     |
-| F-13 | Feature  | E-7  | Split routes in our router on devnet (FR-16) | —                                | 3    | High     | F-12             | Not defined yet (PD-1)     |
+| Item | Type     | Epic | Title                                  | Requirements | Feature file                          | Step | Priority | Depends on       | Status                 |
+|------|----------|------|----------------------------------------|--------------|---------------------------------------|------|----------|------------------|------------------------|
+| R-01 | Research | —    | Check assumptions AS-1, AS-2, AS-3     | AS-1 to AS-3 | —                                     | 1    | High     | —                | Ready (Tech Lead)      |
+| F-01 | Feature  | E-1  | RPC provider failover                  | FR-10        | `features/F-01-rpc-failover.md`       | 1    | High     | —                | Ready                  |
+| F-02 | Feature  | E-2  | Pool indexing                          | FR-1, FR-4   | `features/F-02-pool-indexing.md`      | 1    | High     | F-01             | Ready                  |
+| F-03 | Feature  | E-3  | Token selection                        | FR-17        | `features/F-03-token-selection.md`    | 1    | High     | F-02             | Ready                  |
+| F-04 | Feature  | E-3  | Best-route quote in the REST API       | FR-2 to FR-7 | `features/F-04-best-route-quote.md`   | 1    | High     | F-02, F-03       | Ready                  |
+| F-05 | Feature  | E-4  | Quote web UI                           | FR-8         | `features/F-05-quote-web-ui.md`       | 1    | High     | F-03, F-04       | Ready                  |
+| F-06 | Feature  | E-5  | Jupiter comparison                     | FR-9         | `features/F-06-jupiter-comparison.md` | 1    | High     | F-04, F-05, R-01 | Ready                  |
+| F-07 | Feature  | E-1  | RPC provider statistics                | FR-11        | `features/F-07-rpc-statistics.md`     | 1    | Medium   | F-01, F-05       | Ready                  |
+| F-08 | Feature  | E-6  | Devnet test pools and their indexing   | FR-13        | —                                     | 2    | High     | Step 1, R-01     | Not defined yet (PD-1) |
+| F-09 | Feature  | E-6  | Router program with minimum output     | FR-3         | —                                     | 2    | High     | F-08             | Not defined yet (PD-1) |
+| F-10 | Feature  | E-6  | Unsigned swap transaction with slippage | FR-14, FR-18 | —                                    | 2    | High     | F-09             | Not defined yet (PD-1) |
+| F-11 | Feature  | E-6  | Wallet swap in the web UI              | FR-15, FR-18 | —                                     | 2    | High     | F-10             | Not defined yet (PD-1) |
+| F-12 | Feature  | E-7  | Split route quotes on mainnet data     | FR-16        | —                                     | 3    | High     | Step 2           | Not defined yet (PD-1) |
+| F-13 | Feature  | E-7  | Split routes in our router on devnet   | FR-16        | —                                     | 3    | High     | F-12             | Not defined yet (PD-1) |
 
 Why each step 1 priority:
 
