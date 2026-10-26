@@ -98,7 +98,7 @@ feature file.
 
 | Rule | Requirement | How it is checked                                                            |
 |------|-------------|------------------------------------------------------------------------------|
-| X-1  | NFR-7       | The whole system of each step starts locally with Docker Compose.            |
+| X-1  | NFR-7       | The whole system of each step runs locally: one backend process (Gradle or jar) and the web UI, using the PostgreSQL on the machine. Every setting, also the database connection, can be changed for production. No Docker Compose file. |
 | X-2  | NFR-5       | The owner changes limits in settings, with no code change (PD-9).            |
 | X-3  | NFR-4       | No private key is stored on the server, in any step.                         |
 | X-4  | —           | Each feature has automated tests for its main flow and its error cases, and they pass. |
