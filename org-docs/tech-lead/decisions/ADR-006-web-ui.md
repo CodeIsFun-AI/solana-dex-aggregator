@@ -5,7 +5,7 @@
 | Status               | Accepted                       |
 | Date                 | 2026-10-27                     |
 | Related requirements | CN-8, FR-8, FR-9, FR-11, FR-15, NFR-7 |
-| Related tasks        | T-007, T-024, T-025, T-026     |
+| Related tasks        | T-007, T-027, T-028, T-029     |
 
 ## Context
 
