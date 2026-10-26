@@ -36,6 +36,9 @@ route. Quotes use this data.
   data (FR-6).
 * **Token prices:** the service uses them only for the limit. No API call and
   no web UI page shows them (FX-5).
+* **After a restart:** pool data is old until the service reads it again, so
+  quotes say "data too old" for a short time (PD-10). The Tech Lead states in
+  the architecture how long this takes at most.
 
 ## Acceptance Criteria
 
