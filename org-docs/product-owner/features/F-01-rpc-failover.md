@@ -31,7 +31,8 @@ quotes keep working (NFR-6).
 
 ## Acceptance Criteria
 
-1. The owner adds, removes, or changes a provider without a code change.
+1. The owner adds, removes, or changes a provider in the settings, with no
+   code change and no new build. The change applies after a restart (PD-9).
 2. When all free providers work, the paid backup gets no requests.
 3. When one free provider stops answering, quotes keep working with fresh data
    (FR-6), through another free provider.
