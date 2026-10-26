@@ -48,14 +48,14 @@ These items are not planned. They need new requirements first.
 
 ## 3. Delivery Order
 
-| Stage | Epics                                             | Features                                                                  |
-|-------|---------------------------------------------------|---------------------------------------------------------------------------|
-| 1a    | SOLANADEXA-3 Chain Data Access, SOLANADEXA-4 Pool Indexing | SOLANADEXA-10 RPC failover, SOLANADEXA-11 pool indexing          |
-| 1b    | SOLANADEXA-5 Quotes                               | SOLANADEXA-12 token selection, SOLANADEXA-13 best-route quote             |
-| 1c    | SOLANADEXA-6 Quote Web UI, SOLANADEXA-7 Quote Check with Jupiter | SOLANADEXA-14 quote web UI, SOLANADEXA-15 Jupiter comparison |
-| 1d    | SOLANADEXA-3 Chain Data Access                    | SOLANADEXA-16 RPC statistics (may start any time after SOLANADEXA-10)     |
-| 2     | SOLANADEXA-8 Devnet Swaps                         | SOLANADEXA-17 to SOLANADEXA-20 (not defined yet, PD-1)                    |
-| 3     | SOLANADEXA-9 Split Routes                         | SOLANADEXA-21, SOLANADEXA-22 (not defined yet, PD-1)                      |
+| Stage | Epics                                                            | Features                                                              |
+|-------|------------------------------------------------------------------|-----------------------------------------------------------------------|
+| 1a    | SOLANADEXA-3 Chain Data Access, SOLANADEXA-4 Pool Indexing       | SOLANADEXA-10 RPC failover, SOLANADEXA-11 pool indexing               |
+| 1b    | SOLANADEXA-5 Quotes                                              | SOLANADEXA-12 token selection, SOLANADEXA-13 best-route quote         |
+| 1c    | SOLANADEXA-6 Quote Web UI, SOLANADEXA-7 Quote Check with Jupiter | SOLANADEXA-14 quote web UI, SOLANADEXA-15 Jupiter comparison          |
+| 1d    | SOLANADEXA-3 Chain Data Access                                   | SOLANADEXA-16 RPC statistics (may start any time after SOLANADEXA-10) |
+| 2     | SOLANADEXA-8 Devnet Swaps                                        | SOLANADEXA-17 to SOLANADEXA-20 (not defined yet, PD-1)                |
+| 3     | SOLANADEXA-9 Split Routes                                        | SOLANADEXA-21, SOLANADEXA-22 (not defined yet, PD-1)                  |
 
 Why this order:
 
