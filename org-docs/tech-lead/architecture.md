@@ -524,7 +524,7 @@ and by which calls pool data is refreshed, the exact price rule, the database
 tables, the acceptance test setup (technical standards 10), and the most time
 each of these can take:
 
-* a new pool, or a pool that crosses the limit, is added or removed (F-02 AC 4);
+* a new pool, or a pool that crosses the limit, is added or removed (SOLANADEXA-11 AC 4);
 * pool data is fresh again after a restart (PD-10);
 * the first indexing ends on the very first start (PD-10).
 
