@@ -98,7 +98,7 @@ NFR-5 names.
 | `dexagg.indexing.freshness-limit`   | `10s`                                       | Yes           | NFR-2 limit.                                                            |
 | `dexagg.routing.hop-limit`          | `3`                                         | Yes           | FR-5 limit.                                                             |
 | `dexagg.pricing.usd-anchor-mints`   | USDC and USDT mints (below)                 | No            | Tokens that count as 1 US dollar (PD-17).                               |
-| `dexagg.jupiter.base-url`           | set by the task after T-003                 | No            | Jupiter quote API address.                                              |
+| `dexagg.jupiter.base-url`           | set after research SOLANADEXA-23            | No            | Jupiter quote API address.                                              |
 | `dexagg.jupiter.api-key`            | empty                                       | No            | Jupiter API key, if needed (secret).                                    |
 | `spring.datasource.url`             | `jdbc:postgresql://localhost:5432/postgres` | No            | Database. Production sets its own.                                      |
 | `spring.datasource.username`        | `postgres`                                  | No            | Database user.                                                          |
