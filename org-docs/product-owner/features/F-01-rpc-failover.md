@@ -4,7 +4,7 @@
 |--------------|-------------------------------|
 | Epic         | E-1 Chain Data Access         |
 | Requirements | FR-10, NFR-5, NFR-6           |
-| Decisions    | PD-6                          |
+| Decisions    | PD-6, PD-9                    |
 | Priority     | High                          |
 | Depends on   | —                             |
 | Actors       | The owner (sets the providers); the service |
