@@ -66,9 +66,11 @@ A **quote** is the route and the output amount for a given input.
 
 **Details:**
 
-* **FR-4:** the service uses token prices only inside, for this limit. It
-  does not show them as a product (FX-5). The Tech Lead chooses where the
-  prices come from.
+* **FR-4:** the liquidity of a pool is the value in US dollars of all tokens
+  it holds. Every pool above the limit is indexed, whatever its tokens are.
+  Pools below the limit are not indexed (FX-15). The service uses token
+  prices only inside, for this limit. It does not show them as a product
+  (FX-5). The Tech Lead chooses where the prices come from.
 * **FR-6:** if no route has fresh data, the API refuses the quote with a
   clear message that the data is too old.
 * **FR-9:** where Jupiter allows it, the tool asks Jupiter to use only the
