@@ -124,7 +124,7 @@ A **quote** is the route and the output amount for a given input.
 | NFR-2 | Freshness: pool data is at most 10 seconds old. The owner can change this limit.                                                   |
 | NFR-3 | Extensibility: adding a new chain (for example an EVM chain) or a new DEX does not need changes in the routing core.               |
 | NFR-4 | Security: the server holds no private keys, in any step. Only the user's wallet signs.                                             |
-| NFR-5 | Configuration: the owner changes the liquidity limit, token list, hop limit, freshness limit, and RPC providers without code changes. |
+| NFR-5 | Configuration: the owner changes the liquidity limit, hop limit, freshness limit, and RPC providers without code changes.             |
 | NFR-6 | Availability: if one RPC provider fails, the service keeps working with another one (FR-10).                                       |
 | NFR-7 | The whole system runs locally with Docker Compose.                                                                                  |
 
