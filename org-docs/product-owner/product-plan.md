@@ -99,7 +99,7 @@ feature file.
 | Rule | Requirement | How it is checked                                                            |
 |------|-------------|------------------------------------------------------------------------------|
 | X-1  | NFR-7       | The whole system of each step starts locally with Docker Compose.            |
-| X-2  | NFR-5       | Every limit the owner can change is changed without a code change.           |
+| X-2  | NFR-5       | The owner changes limits in settings, with no code change (PD-9).            |
 | X-3  | NFR-4       | No private key is stored on the server, in any step.                         |
 | X-4  | —           | Each feature has automated tests for its main flow and its error cases, and they pass. |
 
