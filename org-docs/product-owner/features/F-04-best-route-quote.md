@@ -50,6 +50,11 @@ Each case gives a clear message, and each message is different:
 
 The exact message text is free; each case must be easy to tell apart.
 
+* **Right after a restart:** pool data is old until the service reads it
+  again, so quotes get "Data too old" for a short time (PD-10).
+* **Amount format:** the REST API takes amounts in the token's smallest unit,
+  as a whole number (PD-14). The web UI uses token units (PD-4).
+
 ## Acceptance Criteria
 
 1. For a test set of pools with known state, the quote picks the route with the
