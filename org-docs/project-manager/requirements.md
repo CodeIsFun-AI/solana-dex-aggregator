@@ -129,7 +129,13 @@ A **quote** is the route and the output amount for a given input.
 | NFR-4 | Security: the server holds no private keys, in any step. Only the user's wallet signs.                                             |
 | NFR-5 | Configuration: the owner changes the liquidity limit, hop limit, freshness limit, and RPC providers without code changes.             |
 | NFR-6 | Availability: if one RPC provider fails, the service keeps working with another one (FR-10).                                       |
-| NFR-7 | The whole system runs locally with Docker Compose.                                                                                  |
+| NFR-7 | The whole system runs locally: one backend process (started with Gradle or as a jar) and the web UI, using the PostgreSQL that runs on the machine. Every setting, also the database connection, can be changed, so production can use other values. |
+
+**Details:**
+
+* **NFR-7:** the owner decided this on 2026-10-27. No Docker Compose file is
+  written in steps 1 to 3. The automated tests may use Docker to start a
+  throwaway test database. They never use the owner's own database.
 
 ---
 
