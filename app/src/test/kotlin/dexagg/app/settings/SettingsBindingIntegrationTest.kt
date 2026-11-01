@@ -4,7 +4,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
-import org.springframework.boot.context.properties.bind.BindException
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.springframework.boot.test.system.CapturedOutput
@@ -190,10 +189,95 @@ class SettingsBindingIntegrationTest {
             .withPropertyValues(*oneProvider, "dexagg.rpc.providers[0].kind=CHEAP")
             .run { context ->
                 val failure = assertNotNull(context.startupFailure)
-                val bindFailure = assertNotNull(causes(failure).filterIsInstance<BindException>().lastOrNull())
-                assertEquals("dexagg.rpc.providers[0].kind", bindFailure.property?.name.toString())
+                assertSettingsFailure(failure, "dexagg.rpc.providers[0].kind", "is not FREE or PAID")
                 assertFalse("key-1" in causes(failure).joinToString { it.message.orEmpty() })
             }
+    }
+
+    /** QA Q-027-6l, 6m, 6n: a missing or empty name, kind, or url names its key, with no inner Java error text. */
+    @ParameterizedTest(name = "provider {0} {1} fails with a plain message")
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            "kind | missing | dexagg.rpc.providers[1].kind | has no kind",
+            "kind | empty   | dexagg.rpc.providers[1].kind | has no kind",
+            "name | missing | dexagg.rpc.providers[1].name | has no name",
+            "name | empty   | dexagg.rpc.providers[1].name | has no name",
+            "url  | missing | dexagg.rpc.providers[1].url  | has no url",
+            "url  | empty   | dexagg.rpc.providers[1].url  | has no url",
+        ],
+    )
+    fun `a provider with no name, kind, or url stops the start and names the key`(
+        field: String,
+        how: String,
+        expectedKey: String,
+        expectedText: String,
+    ) {
+        val second =
+            mapOf(
+                "name" to "dexagg.rpc.providers[1].name=free-2",
+                "kind" to "dexagg.rpc.providers[1].kind=FREE",
+                "url" to "dexagg.rpc.providers[1].url=https://free-2.example/key-2",
+            )
+        val values =
+            second
+                .map { (name, value) ->
+                    if (name != field) {
+                        value
+                    } else if (how == "empty") {
+                        "dexagg.rpc.providers[1].$name="
+                    } else {
+                        null
+                    }
+                }.filterNotNull()
+        runner
+            .withPropertyValues(*oneProvider, *values.toTypedArray())
+            .run { context ->
+                val failure = assertNotNull(context.startupFailure)
+                assertSettingsFailure(failure, expectedKey, expectedText)
+                val analysis = SettingsFailureAnalyzer().analyze(failure)!!
+                val text = analysis.description + analysis.action
+                for (inner in listOf("Exception", "java.", "Parameter specified as non-null")) {
+                    assertFalse(inner in text, text)
+                }
+                assertFalse("key-2" in text, text)
+            }
+    }
+
+    @Test
+    fun `kind free in lower case starts as FREE`() {
+        for (kind in listOf("free", "Free")) {
+            runner
+                .withPropertyValues(*oneProvider, "dexagg.rpc.providers[0].kind=$kind")
+                .run { context ->
+                    assertNull(context.startupFailure)
+                    assertEquals(
+                        ProviderKind.FREE,
+                        context
+                            .getBean(RpcProperties::class.java)
+                            .providers
+                            .single()
+                            .kind,
+                    )
+                }
+        }
+    }
+
+    @Test
+    fun `a provider host with an underscore is not an http or https address`() {
+        runner
+            .withPropertyValues(*oneProvider, "dexagg.rpc.providers[0].url=https://my_node.example/key-1")
+            .run { context ->
+                assertSettingsFailure(context.startupFailure, "dexagg.rpc.providers[0].url", "is not an http or https address")
+            }
+        runner
+            .withPropertyValues(*oneProvider, "dexagg.rpc.providers[0].ws-url=wss://my_node.example/key-1")
+            .run { context ->
+                assertSettingsFailure(context.startupFailure, "dexagg.rpc.providers[0].ws-url", "is not a ws or wss address")
+            }
+        runner
+            .withPropertyValues(*oneProvider, "dexagg.rpc.providers[0].url=http://127.0.0.1:8899/key-1")
+            .run { context -> assertNull(context.startupFailure) }
     }
 
     @Test

@@ -56,4 +56,21 @@ class StartFailureIntegrationTest {
         assertTrue("dexagg.rpc.providers[0].kind" in output.out, output.out)
         assertFalse("SECRET-KEY-123" in output.all, output.all)
     }
+
+    @Test
+    fun `a provider with no kind or no name stops the start with a plain message that names the key`(output: CapturedOutput) {
+        start(
+            "--dexagg.rpc.providers[0].name=free-1",
+            "--dexagg.rpc.providers[0].url=https://free-1.example/SECRET-KEY-123",
+        )
+        start(
+            "--dexagg.rpc.providers[0].kind=FREE",
+            "--dexagg.rpc.providers[0].url=https://free-1.example/SECRET-KEY-123",
+        )
+        assertTrue("Setting dexagg.rpc.providers[0].kind: provider 'free-1' has no kind" in output.out, output.out)
+        assertTrue("Setting dexagg.rpc.providers[0].name: the provider has no name" in output.out, output.out)
+        assertFalse("NullPointerException" in output.all, output.all)
+        assertFalse("Parameter specified as non-null" in output.all, output.all)
+        assertFalse("SECRET-KEY-123" in output.all, output.all)
+    }
 }

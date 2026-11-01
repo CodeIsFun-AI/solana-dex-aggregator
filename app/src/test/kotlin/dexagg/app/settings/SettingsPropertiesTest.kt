@@ -11,7 +11,7 @@ import kotlin.test.assertTrue
 
 /** Defaults of architecture.md 3.1 and the checks of 3.2, on the settings classes alone. */
 class SettingsPropertiesTest {
-    private val provider = ProviderProperties(name = "free-1", kind = ProviderKind.FREE, url = "https://free-1.example")
+    private val provider = ProviderSettings(name = "free-1", kind = "FREE", url = "https://free-1.example")
 
     @Test
     fun `class defaults are the defaults of architecture 3_1`() {
@@ -55,18 +55,32 @@ class SettingsPropertiesTest {
         RpcProperties(
             providers =
                 listOf(
-                    provider.copy(maxAccounts = 1, wsUrl = "wss://free-1.example/ws"),
-                    provider.copy(name = "paid", kind = ProviderKind.PAID, url = "http://paid.example", maxAccounts = 100),
+                    ProviderSettings("free-1", "FREE", "https://free-1.example", "wss://free-1.example/ws", maxAccounts = 1),
+                    ProviderSettings("paid", "PAID", "http://paid.example", maxAccounts = 100),
                 ),
             requestTimeout = Duration.ofMillis(1),
         )
     }
 
     @Test
+    fun `kind in any letter case is allowed`() {
+        for (text in listOf("free", "Free", "FREE")) {
+            val rpc = RpcProperties(providers = listOf(ProviderSettings("free-1", text, "https://free-1.example")))
+            assertEquals(ProviderKind.FREE, rpc.providers.single().kind, text)
+        }
+        val paid = RpcProperties(providers = listOf(ProviderSettings("paid", "paid", "https://paid.example")))
+        assertEquals(ProviderKind.PAID, paid.providers.single().kind)
+    }
+
+    @Test
     fun `provider text hides url and ws-url`() {
-        val text = provider.copy(url = "https://host/secret-key-1", wsUrl = "wss://host/secret-key-2").toString()
-        assertFalse("secret-key" in text, text)
-        assertTrue("free-1" in text)
-        assertFalse("secret-key" in RpcProperties(providers = listOf(provider.copy(url = "https://h/secret-key"))).toString())
+        val checked = ProviderProperties("free-1", ProviderKind.FREE, "https://host/secret-key-1", "wss://host/secret-key-2")
+        val raw = ProviderSettings("free-1", "FREE", "https://host/secret-key-1", "wss://host/secret-key-2")
+        for (text in listOf(checked.toString(), raw.toString())) {
+            assertFalse("secret-key" in text, text)
+            assertTrue("free-1" in text)
+        }
+        val rpc = RpcProperties(providers = listOf(ProviderSettings("free-1", "FREE", "https://h/secret-key")))
+        assertFalse("secret-key" in rpc.toString(), rpc.toString())
     }
 }
