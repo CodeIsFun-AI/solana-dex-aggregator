@@ -1,0 +1,21 @@
+{
+  "source": "Made up for the fake server tests: the addresses are valid base58 texts of 32 bytes; the other values are not from the chain. The field source is not part of the snapshot format and the loader ignores it.",
+  "slot": 250000000,
+  "epoch": 578,
+  "accounts": [
+    {
+      "pubkey": "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo",
+      "owner": "11111111111111111111111111111111",
+      "lamports": 1000000,
+      "executable": false,
+      "data": "AQIDBA=="
+    },
+    {
+      "pubkey": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "lamports": 2039280,
+      "executable": true,
+      "data": ""
+    }
+  ]
+}

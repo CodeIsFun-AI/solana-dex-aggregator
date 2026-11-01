@@ -1,0 +1,24 @@
+{
+  "source": "Example response of getAccountInfo in the Solana RPC documentation: https://solana.com/docs/rpc/http/getaccountinfo (file apps/docs/content/docs/en/rpc/http/getaccountinfo.mdx of github.com/solana-foundation/solana-com, read on 2026-11-01). Copied as it is; only the documentation's hover comments are removed.",
+  "response": {
+    "jsonrpc": "2.0",
+    "result": {
+      "context": {
+        "apiVersion": "3.1.8",
+        "slot": 341197053
+      },
+      "value": {
+        "data": [
+          "",
+          "base64"
+        ],
+        "executable": false,
+        "lamports": 88849814690250,
+        "owner": "11111111111111111111111111111111",
+        "rentEpoch": 18446744073709551615,
+        "space": 0
+      }
+    },
+    "id": 1
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "source": "Example response of getProgramAccounts in the Solana RPC documentation: https://solana.com/docs/rpc/http/getprogramaccounts (file apps/docs/content/docs/en/rpc/http/getprogramaccounts.mdx of github.com/solana-foundation/solana-com, read on 2026-11-01). Copied as it is; only the documentation's hover comments are removed.",
+  "response": {
+    "jsonrpc": "2.0",
+    "result": [
+      {
+        "pubkey": "CxELquR1gPP8wHe33gZ4QxqGB3sZ9RSwsJ2KshVewkFY",
+        "account": {
+          "data": [
+            "KgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+            "base64"
+          ],
+          "executable": false,
+          "lamports": 15298080,
+          "owner": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
+          "rentEpoch": 28,
+          "space": 42
+        }
+      }
+    ],
+    "id": 1
+  }
+}
