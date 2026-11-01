@@ -432,4 +432,27 @@ class SolanaRpcClientIntegrationTest {
         }
         assertFalse(rpc.toString().contains(marker))
     }
+
+    @Test
+    fun `a URL the client cannot use is refused at construction, and the message does not hold the URL`() {
+        val marker = "SECRET-MARKER-31"
+        val badUrls =
+            listOf(
+                URI.create("http:///path?api-key=$marker"),
+                URI.create("ftp://host.invalid/path?api-key=$marker"),
+                URI.create("path/only?api-key=$marker"),
+                URI.create("mailto:$marker@host.invalid"),
+                URI.create("http://user:$marker@/path"),
+            )
+        for (badUrl in badUrls) {
+            val error = assertFailsWith<IllegalArgumentException> { SolanaRpcClient("free-1", badUrl, Duration.ofSeconds(1), observer) }
+            generateSequence<Throwable>(error) { it.cause }.forEach { inChain ->
+                assertFalse(inChain.message.orEmpty().contains(marker), "Message holds the URL: ${inChain.message}")
+                assertFalse(inChain.toString().contains(marker), "Text holds the URL: $inChain")
+            }
+            assertNull(error.cause, "The JDK error is not kept as the cause")
+            assertTrue(error.message!!.contains("free-1"), "Message names the provider: ${error.message}")
+        }
+        assertTrue(observer.events.isEmpty(), "No call was made, so the observer gets no event")
+    }
 }

@@ -36,6 +36,8 @@ class SolanaRpcClient(
     init {
         require(name.isNotBlank()) { "Provider name must not be empty." }
         require(!requestTimeout.isNegative && !requestTimeout.isZero) { "Request timeout of provider '$name' must be above 0." }
+        // The message names the provider only, and the JDK error is not kept: its message holds the whole URL.
+        require(isUsableUrl(url)) { "The URL of provider '$name' cannot be used: it needs http or https and a host." }
     }
 
     private val ownsHttpClient = httpClient == null
@@ -217,5 +219,18 @@ class SolanaRpcClient(
     private companion object {
         const val COMMITMENT = "confirmed"
         const val ENCODING = "base64"
+
+        /** True when the JDK request builder takes [url], the same way [send] builds each request. */
+        fun isUsableUrl(url: URI): Boolean {
+            val scheme = url.scheme?.lowercase()
+            if (scheme != "http" && scheme != "https") return false
+            if (url.host.isNullOrEmpty()) return false
+            return try {
+                HttpRequest.newBuilder(url)
+                true
+            } catch (e: IllegalArgumentException) {
+                false
+            }
+        }
     }
 }
