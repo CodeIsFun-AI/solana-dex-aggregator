@@ -41,6 +41,22 @@ function expectStopNamingKey(result: StartResult, key: string): void {
   expect(result.output, `the message names ${key}`).toMatch(keyPattern(key))
 }
 
+/** The key with the provider's place in the list, for example `dexagg.rpc.providers[0].kind`. */
+function expectStopNamingIndexedKey(result: StartResult, key: string): void {
+  expect(result.code, result.output.slice(-3000)).not.toBe(0)
+  expect(result.started, 'the service did not start').toBe(false)
+  expect(result.output, `the message names ${key}`).toContain(key)
+}
+
+/** 3.2 "Plain message": no exception class name, no inner Java error text, no stack trace. */
+function expectPlainMessage(result: StartResult): void {
+  const at = result.output.indexOf('APPLICATION FAILED TO START')
+  const message = at >= 0 ? result.output.slice(at) : result.output
+  expect(message, 'no exception class name in the message').not.toMatch(/Exception|Error:/)
+  expect(message, 'no inner Java error text in the message').not.toMatch(/\bjava\.|kotlin\.|dexagg\.app\.settings\.|<init>/)
+  expect(result.output, 'no stack trace').not.toMatch(/^\s+at [\w.$]+\(/m)
+}
+
 function expectStarted(result: StartResult): void {
   expect(result.started, result.output.slice(-3000)).toBe(true)
   expect(result.failedToStart).toBe(false)
@@ -166,13 +182,33 @@ test.describe('SOLANADEXA-27 settings from the outside', () => {
       expectNoSecret(result)
     })
 
-    test('Q-027-6n no name field: the start stops with no inner details in the message', () => {
+    test('Q-027-6n no name field -> dexagg.rpc.providers[0].name, plain message', () => {
       const yaml = ownerYaml([FREE_A]).replace(/- name: .*\n +url:/, '- url:')
       const result = service.start({ file: service.settingsFile(yaml) })
-      expect(result.started, result.output.slice(-3000)).toBe(false)
-      expect(result.output, 'no inner details such as a Java exception in the message').not.toContain('NullPointerException')
+      expectStopNamingIndexedKey(result, 'dexagg.rpc.providers[0].name')
+      expectPlainMessage(result)
       expectNoSecret(result)
     })
+
+    // Round 2: the rules of 3.2 "Which key the message names" and "Plain message".
+    const indexed: [id: string, title: string, yaml: () => string, key: string][] = [
+      ['o', 'kind empty, second provider', () => ownerYaml([FREE_B, { ...FREE_A, kind: '' }]), 'dexagg.rpc.providers[1].kind'],
+      ['p', 'no kind field, plain message', () => ownerYaml([FREE_A]).replace(/^ +kind: .*\n/m, ''), 'dexagg.rpc.providers[0].kind'],
+      ['q', 'empty name', () => ownerYaml([{ ...FREE_A, name: '' }]), 'dexagg.rpc.providers[0].name'],
+      ['r', 'no name field, second provider', () => ownerYaml([FREE_B, FREE_A]).replace(/- name: "free-a"\n +url:/, '- url:'), 'dexagg.rpc.providers[1].name'],
+      ['s', 'no url field', () => ownerYaml([FREE_A]).replace(/^ +url: .*\n/m, ''), 'dexagg.rpc.providers[0].url'],
+      ['t', 'empty url, plain message', () => ownerYaml([{ ...FREE_A, url: '' }]), 'dexagg.rpc.providers[0].url'],
+      ['u', 'kind GOLD, plain message', () => ownerYaml([{ ...FREE_A, kind: 'GOLD' }]), 'dexagg.rpc.providers[0].kind'],
+      ['v', 'kind FREEE (one letter more)', () => ownerYaml([{ ...FREE_A, kind: 'FREEE' }]), 'dexagg.rpc.providers[0].kind'],
+    ]
+    for (const [id, title, yaml, key] of indexed) {
+      test(`Q-027-6${id} ${title} -> ${key}`, () => {
+        const result = service.start({ file: service.settingsFile(yaml()) })
+        expectStopNamingIndexedKey(result, key)
+        expectPlainMessage(result)
+        expectNoSecret(result)
+      })
+    }
   })
 
   test.describe('Q-027-7 each limit check of 3.2 stops the start and names the key', () => {
@@ -265,6 +301,33 @@ test.describe('SOLANADEXA-27 settings from the outside', () => {
     expectStopNamingKey(service.start({ file, env: { DEXAGG_ROUTING_HOP_LIMIT: '0' } }), 'dexagg.routing.hop-limit')
     expectStopNamingKey(service.start({ file, env: { DEXAGG_INDEXING_FRESHNESS_LIMIT: '0s' } }), 'dexagg.indexing.freshness-limit')
     expectStarted(service.start({ file, env: { DEXAGG_ROUTING_HOP_LIMIT: '1' } }))
+  })
+
+  test('Q-027-15 kind in any letter case starts: free, Free, FREE, paid, Paid (3.2 "kind")', () => {
+    for (const [free, paid] of [['free', 'paid'], ['Free', 'Paid'], ['FREE', 'PAID'], ['fReE', 'pAiD']]) {
+      const result = service.start({ file: service.settingsFile(ownerYaml([{ ...FREE_A, kind: free }, { ...PAID, kind: paid }])) })
+      expectStarted(result)
+      expectNoSecret(result)
+    }
+  })
+
+  test('Q-027-16 a provider host with _ stops the start as "not an http or https address"; an IP host starts (3.2)', () => {
+    const url = service.start({ file: service.settingsFile(ownerYaml([{ ...FREE_A, url: `https://my_node.example/${SECRET}` }])) })
+    expectStopNamingIndexedKey(url, 'dexagg.rpc.providers[0].url')
+    expect(url.output).toMatch(/not an http or https address/i)
+    expectPlainMessage(url)
+    expectNoSecret(url)
+
+    const ws = service.start({ file: service.settingsFile(ownerYaml([{ ...FREE_B, wsUrl: `wss://my_node.example/${SECRET}` }])) })
+    expectStopNamingIndexedKey(ws, 'dexagg.rpc.providers[0].ws-url')
+    expectPlainMessage(ws)
+    expectNoSecret(ws)
+
+    const ip = service.start({
+      file: service.settingsFile(ownerYaml([{ ...FREE_A, url: `https://127.0.0.1:8899/${SECRET}`, wsUrl: `wss://10.0.0.1/${SECRET}` }])),
+    })
+    expectStarted(ip)
+    expectNoSecret(ip)
   })
 
   test('Q-027-12 the provider list can be set by environment variables only (production, ADR-007)', () => {
