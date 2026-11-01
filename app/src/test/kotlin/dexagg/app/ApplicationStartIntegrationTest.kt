@@ -15,7 +15,13 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** The Spring context starts against a throwaway PostgreSQL, and Flyway creates the schema `dexagg`. */
-@SpringBootTest
+@SpringBootTest(
+    properties = [
+        "dexagg.rpc.providers[0].name=test-provider",
+        "dexagg.rpc.providers[0].kind=FREE",
+        "dexagg.rpc.providers[0].url=http://localhost:1",
+    ],
+)
 @Testcontainers
 class ApplicationStartIntegrationTest {
     companion object {
