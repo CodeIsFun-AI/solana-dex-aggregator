@@ -1,0 +1,14 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/postgres
+    username: postgres
+    password: postgres
+  threads:
+    virtual:
+      enabled: true
+  flyway:
+    schemas: dexagg
+    default-schema: dexagg
+
+server:
+  port: 8080
