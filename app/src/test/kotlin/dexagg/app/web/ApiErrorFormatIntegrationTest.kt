@@ -163,7 +163,8 @@ class ApiErrorFormatIntegrationTest {
 
     @Test
     fun `a request to an unknown path is not an unexpected error`(output: CapturedOutput) {
-        mockMvc.perform(get("/test-only/no-such-path")).andExpect(status().isNotFound)
+        // Under /api: other unknown paths belong to the web UI and give index.html (architecture.md 9.1).
+        mockMvc.perform(get("/api/test-only/no-such-path")).andExpect(status().isNotFound)
         assertFalse("Unexpected error in request" in output.out)
     }
 

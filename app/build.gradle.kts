@@ -21,3 +21,42 @@ dependencies {
 tasks.bootRun {
     jvmArgs("-Xmx4g")
 }
+
+// Web UI (ADR-006, technical-standards.md 11 and 12): `npm ci` and `npm run build` in `web/`, then
+// `web/dist` goes into the static resources of the jar. `-PskipWeb` skips this. `npm` comes from the PATH.
+val webDir = rootProject.layout.projectDirectory.dir("web")
+val skipWeb = providers.gradleProperty("skipWeb").isPresent
+val npmCommand = if (System.getProperty("os.name").startsWith("Windows")) "npm.cmd" else "npm"
+
+val webInstall by tasks.registering(Exec::class) {
+    description = "Installs the web UI packages with npm ci."
+    workingDir = webDir.asFile
+    commandLine(npmCommand, "ci")
+    inputs.files(webDir.file("package.json"), webDir.file("package-lock.json"))
+    outputs.dir(webDir.dir("node_modules"))
+}
+
+val webBuild by tasks.registering(Exec::class) {
+    description = "Builds the web UI into web/dist."
+    dependsOn(webInstall)
+    workingDir = webDir.asFile
+    commandLine(npmCommand, "run", "build")
+    inputs.dir(webDir.dir("src"))
+    inputs.files(
+        webDir.file("index.html"),
+        webDir.file("package-lock.json"),
+        webDir.file("vite.config.ts"),
+        webDir.file("tsconfig.json"),
+        webDir.file("tsconfig.app.json"),
+        webDir.file("tsconfig.node.json"),
+    )
+    outputs.dir(webDir.dir("dist"))
+}
+
+if (!skipWeb) {
+    tasks.processResources {
+        from(webBuild) {
+            into("static")
+        }
+    }
+}
