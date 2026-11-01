@@ -1,0 +1,18 @@
+# Build output
+build/
+.gradle/
+.kotlin/
+out/
+
+# Web UI
+node_modules/
+web/dist/
+
+# IDE files
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Owner's local settings and secrets (technical-standards.md 7)
+app/src/main/resources/application-test.yml
