@@ -1,3 +1,29 @@
+# Defaults of every setting (architecture.md 3.1). No secret here.
+# The owner's own values go into application-test.yml (git-ignored), see application-test.example.yml.
+dexagg:
+  rpc:
+    # Empty on purpose: the service does not start until the owner sets the providers.
+    providers: []
+    request-timeout: 3s
+    scan-timeout: 5m
+    probe-interval: 5s
+    stream-silence-limit: 2s
+  indexing:
+    liquidity-limit-usd: 10000
+    freshness-limit: 10s
+    full-read-time: 20m
+    discovery-interval: 6h
+    registry-sweep-time: 24h
+    price-interval: 60s
+    publish-interval: 1s
+    read-concurrency: 6
+  routing:
+    hop-limit: 3
+  pricing:
+    usd-anchor-mints:
+      - EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v # USDC
+      - Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB # USDT
+
 spring:
   datasource:
     url: jdbc:postgresql://localhost:5432/postgres

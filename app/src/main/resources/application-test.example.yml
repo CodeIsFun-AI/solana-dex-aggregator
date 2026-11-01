@@ -1,0 +1,63 @@
+# Form of the owner's local settings (technical-standards.md 7, architecture.md 3.1).
+#
+# 1. Copy this file to application-test.yml in the same folder. That file is git-ignored: never commit it.
+# 2. Put your own provider addresses in place of https://example-provider/<your-key>.
+#    Provider url and ws-url values hold API keys: they are secrets.
+# 3. Start: ./gradlew :app:bootRun --args='--spring.profiles.active=test'
+#
+# Every key is shown with its default. Remove a key to keep its default.
+# Any key can also be set by an environment variable, for example DEXAGG_ROUTING_HOP_LIMIT=2.
+# Values apply after a restart.
+dexagg:
+  rpc:
+    # Each provider: name (unique), url (http or https), kind (FREE or PAID),
+    # optional ws-url (ws or wss, for the pool change stream), optional max-accounts (1 to 100, default 100).
+    providers:
+      - name: free-provider-1
+        kind: FREE
+        url: https://example-provider-1/<your-key>
+        ws-url: wss://example-provider-1/<your-key>
+        max-accounts: 100
+      - name: free-provider-2
+        kind: FREE
+        url: https://example-provider-2/<your-key>
+        ws-url: wss://example-provider-2/<your-key>
+      - name: paid-backup
+        kind: PAID
+        url: https://example-paid-provider/<your-key>
+        ws-url: wss://example-paid-provider/<your-key>
+    request-timeout: 3s
+    scan-timeout: 5m
+    probe-interval: 5s
+    stream-silence-limit: 2s
+  indexing:
+    liquidity-limit-usd: 10000
+    freshness-limit: 10s
+    full-read-time: 20m
+    discovery-interval: 6h
+    registry-sweep-time: 24h
+    price-interval: 60s
+    publish-interval: 1s
+    read-concurrency: 6
+  routing:
+    hop-limit: 3
+  pricing:
+    usd-anchor-mints:
+      - EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v # USDC
+      - Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB # USDT
+
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/postgres
+    username: postgres
+    password: postgres
+  # Fixed framework settings: do not change them.
+  threads:
+    virtual:
+      enabled: true
+  flyway:
+    schemas: dexagg
+    default-schema: dexagg
+
+server:
+  port: 8080
