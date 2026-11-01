@@ -648,6 +648,8 @@ test('Q-030-33 the module uses only the JDK HTTP server and Jackson, and no othe
   expect(libraries.length).toBeGreaterThan(0)
   for (const library of libraries) {
     expect(library, 'no project module').not.toMatch(/^project /)
+    // A BOM is only a list of versions (a platform), not a library on the class path.
+    if (/^org\.springframework\.boot:spring-boot-dependencies:|^tools\.jackson:jackson-bom:/.test(library)) continue
     expect(library, 'only Jackson and the Kotlin standard library').toMatch(
       /^(tools\.jackson|com\.fasterxml\.jackson|org\.jetbrains\.kotlin:kotlin-stdlib|org\.jetbrains:annotations|org\.jspecify)/,
     )
