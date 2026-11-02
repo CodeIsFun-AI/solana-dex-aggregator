@@ -62,6 +62,7 @@ object RaydiumAmmAdapter : DexAdapter {
     override fun liveAccounts(
         static: PoolStatic,
         poolAccount: SolanaAccount,
+        lastAccounts: Map<Pubkey, SolanaAccount?>,
     ): List<Pubkey> = listOf(static.vaultA, static.vaultB)
 
     override fun buildPool(

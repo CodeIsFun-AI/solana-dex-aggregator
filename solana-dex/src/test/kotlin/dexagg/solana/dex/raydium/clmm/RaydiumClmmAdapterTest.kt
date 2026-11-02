@@ -87,6 +87,12 @@ class RaydiumClmmAdapterTest {
         start: Long,
     ) = "${f.name}-tickarray${if (start < 0) "m" else "p"}${Math.abs(start)}"
 
+    /** The map of the live accounts of the last read, holding only the bitmap extension of the pool [poolAddress]. */
+    private fun lastWithExtension(
+        poolAddress: String,
+        extension: SolanaAccount,
+    ): Map<Pubkey, SolanaAccount?> = mapOf(ClmmTickArrays.bitmapExtensionAddress(key(poolAddress)) to extension)
+
     private fun staticOf(f: Fixture) = assertNotNull(adapter.decodePool(key(f.address), pool(f))) as RaydiumClmmStatic
 
     // ---- decoding ----
@@ -219,7 +225,7 @@ class RaydiumClmmAdapterTest {
     fun `liveAccounts of a broken pool account still names the vaults, config and extension and does not throw`() {
         val static = staticOf(ts1)
         val broken = SolanaAccount(owner, ByteArray(10))
-        val live = adapter.liveAccounts(static, broken)
+        val live = adapter.liveAccounts(static, broken, emptyMap())
         assertEquals(ts1.expectedLive.take(4).map(::key), live)
     }
 
@@ -228,10 +234,13 @@ class RaydiumClmmAdapterTest {
     @Test
     fun `liveAccounts of fixture pools gives exactly the expected addresses`() {
         for (f in listOf(ts1, ts10)) {
-            val live = adapter.liveAccounts(staticOf(f), pool(f))
+            val live = adapter.liveAccounts(staticOf(f), pool(f), emptyMap())
             assertEquals(f.expectedLive.map(::key), live, f.name)
             // with the real extension the result is the same: both pools stay inside the pool bitmap
-            assertEquals(live, adapter.liveAccounts(staticOf(f), pool(f), account("${f.name}-bitmap-extension")))
+            assertEquals(
+                live,
+                adapter.liveAccounts(staticOf(f), pool(f), lastWithExtension(f.address, account("${f.name}-bitmap-extension"))),
+            )
         }
     }
 
@@ -263,10 +272,10 @@ class RaydiumClmmAdapterTest {
     fun `next tick arrays count is a constructor value`() {
         val static = staticOf(ts1)
         assertEquals(DEFAULT, RaydiumClmmAdapter.DEFAULT_NEXT_TICK_ARRAYS)
-        assertEquals(4 + 1, RaydiumClmmAdapter(0).liveAccounts(static, pool(ts1)).size)
-        val one = RaydiumClmmAdapter(1).liveAccounts(static, pool(ts1))
+        assertEquals(4 + 1, RaydiumClmmAdapter(0).liveAccounts(static, pool(ts1), emptyMap()).size)
+        val one = RaydiumClmmAdapter(1).liveAccounts(static, pool(ts1), emptyMap())
         assertEquals(listOf(0, 1, 2, 3, 4, 5, 8).map { ts1.expectedLive[it] }.map(::key), one)
-        assertEquals(4 + 1 + 2 * 5, RaydiumClmmAdapter(5).liveAccounts(static, pool(ts1)).size)
+        assertEquals(4 + 1 + 2 * 5, RaydiumClmmAdapter(5).liveAccounts(static, pool(ts1), emptyMap()).size)
     }
 
     // ---- bitmaps (hand-made data, rules of the program) ----
@@ -345,7 +354,7 @@ class RaydiumClmmAdapterTest {
         extensionData[42] = 0x10
         val extension = SolanaAccount(owner, extensionData)
         val pool = key(ts1.address)
-        val live = adapter.liveAccounts(static, moved, extension)
+        val live = adapter.liveAccounts(static, moved, lastWithExtension(ts1.address, extension))
         // current array start: floor(40,000 / 60) * 60 = 39,960; no array above; arrays below at 31,920 then 31,020
         val expectedStarts = listOf(39_960L, 31_920L, 31_020L)
         assertEquals(
@@ -353,14 +362,7 @@ class RaydiumClmmAdapterTest {
             live,
         )
         // without the extension only the current array is named
-        assertEquals(5, adapter.liveAccounts(static, moved).size)
-    }
-
-    @Test
-    fun `buildPool is not built before SOLANADEXA-50`() {
-        val static = staticOf(ts1)
-        val context = BuildContext(5, Instant.EPOCH, Instant.EPOCH, MintData(9, null, null), MintData(6, null, null))
-        assertIs<BuildResult.Failed>(adapter.buildPool(static, pool(ts1), emptyMap(), context))
+        assertEquals(5, adapter.liveAccounts(static, moved, emptyMap()).size)
     }
 
     private companion object {

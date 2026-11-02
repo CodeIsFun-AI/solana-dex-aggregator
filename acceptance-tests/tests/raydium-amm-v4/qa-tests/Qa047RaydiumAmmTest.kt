@@ -216,7 +216,7 @@ class Qa047RaydiumAmmTest {
     @Test
     fun `Q-047-5 6-4 liveAccounts are both vaults`() {
         val static = assertNotNull(ADAPTER.decodePool(poolAddress(SOL_USDC), accountOf(poolData(SOL_USDC))))
-        val live = ADAPTER.liveAccounts(static, accountOf(poolData(SOL_USDC)))
+        val live = ADAPTER.liveAccounts(static, accountOf(poolData(SOL_USDC)), emptyMap())
         assertEquals(setOf(static.vaultA, static.vaultB), live.toSet())
         assertEquals(2, live.size)
     }
@@ -330,7 +330,7 @@ class Qa047RaydiumAmmTest {
             assertNull(ADAPTER.decodePool(address, accountOf(changed)), "size $size")
             val result = ADAPTER.buildPool(good, accountOf(changed), vaults, context())
             assertTrue(result is BuildResult.Failed, "size $size: $result")
-            ADAPTER.liveAccounts(good, accountOf(changed))
+            ADAPTER.liveAccounts(good, accountOf(changed), emptyMap())
         }
     }
 

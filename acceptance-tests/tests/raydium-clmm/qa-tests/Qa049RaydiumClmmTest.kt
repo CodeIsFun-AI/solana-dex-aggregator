@@ -173,7 +173,7 @@ class Qa049RaydiumClmmTest {
     fun `Q-049-6 tech liveAccounts of the fixture pools gives exactly the expected addresses`() {
         for (p in POOLS) {
             val s = staticOf(p.prefix)
-            val got = ADAPTER.liveAccounts(s, account("${p.prefix}-pool"))
+            val got = ADAPTER.liveAccounts(s, account("${p.prefix}-pool"), emptyMap())
             val expected = expectedLive(p.prefix, 3)
             assertEquals(expected.map { it.toBase58() }, got.map { it.toBase58() })
             assertEquals(got.size, got.toSet().size, "no address twice")
@@ -189,11 +189,11 @@ class Qa049RaydiumClmmTest {
             val s = staticOf(p.prefix)
             val pool = account("${p.prefix}-pool")
             for (n in 0..2) {
-                val got = RaydiumClmmAdapter(n).liveAccounts(s, pool)
+                val got = RaydiumClmmAdapter(n).liveAccounts(s, pool, emptyMap())
                 assertEquals(expectedLive(p.prefix, n), got, "N=$n")
             }
             assertEquals(3, RaydiumClmmAdapter.DEFAULT_NEXT_TICK_ARRAYS)
-            assertEquals(ADAPTER.liveAccounts(s, pool), RaydiumClmmAdapter(3).liveAccounts(s, pool))
+            assertEquals(ADAPTER.liveAccounts(s, pool, emptyMap()), RaydiumClmmAdapter(3).liveAccounts(s, pool, emptyMap()))
         }
     }
 
@@ -203,9 +203,13 @@ class Qa049RaydiumClmmTest {
             val s = staticOf(p.prefix)
             val pool = account("${p.prefix}-pool")
             val ext = account("${p.prefix}-bitmap-extension")
-            assertEquals(ADAPTER.liveAccounts(s, pool), ADAPTER.liveAccounts(s, pool, ext))
+            val extAddress = ClmmTickArrays.bitmapExtensionAddress(s.address, PROGRAM)
+            assertEquals(ADAPTER.liveAccounts(s, pool, emptyMap()), ADAPTER.liveAccounts(s, pool, mapOf(extAddress to ext)))
             // a broken extension is ignored, not a crash
-            assertEquals(ADAPTER.liveAccounts(s, pool), ADAPTER.liveAccounts(s, pool, SolanaAccount(OTHER_OWNER, ByteArray(10))))
+            assertEquals(
+                ADAPTER.liveAccounts(s, pool, emptyMap()),
+                ADAPTER.liveAccounts(s, pool, mapOf(extAddress to SolanaAccount(OTHER_OWNER, ByteArray(10)))),
+            )
         }
     }
 
@@ -271,7 +275,7 @@ class Qa049RaydiumClmmTest {
             )
         for (b in broken) {
             assertNull(ADAPTER.decodePool(s.address, b))
-            val live = ADAPTER.liveAccounts(s, b)
+            val live = ADAPTER.liveAccounts(s, b, emptyMap())
             assertTrue(live.size <= 4, "no tick arrays are named from a broken pool account")
         }
     }

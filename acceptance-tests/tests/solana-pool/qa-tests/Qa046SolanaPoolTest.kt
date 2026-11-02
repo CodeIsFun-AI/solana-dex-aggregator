@@ -285,6 +285,7 @@ class Qa046SolanaPoolTest {
         override fun liveAccounts(
             static: PoolStatic,
             poolAccount: SolanaAccount,
+            lastAccounts: Map<Pubkey, SolanaAccount?>,
         ): List<Pubkey> = listOf(static.vaultA, static.vaultB)
 
         override fun buildPool(
@@ -329,7 +330,7 @@ class Qa046SolanaPoolTest {
         val adapter = FakeAdapter()
         val account = SolanaAccount(SYSTEM, ByteArray(10))
         val static = assertNotNull(adapter.decodePool(POOL, account))
-        assertEquals(listOf(SYSTEM, SYSTEM), adapter.liveAccounts(static, account))
+        assertEquals(listOf(SYSTEM, SYSTEM), adapter.liveAccounts(static, account, emptyMap()))
         val context = BuildContext(100, TIME, TIME, feeMint(100), noFee())
         val result = adapter.buildPool(static, account, mapOf(SYSTEM to account), context)
         val built = (result as BuildResult.Built).pool

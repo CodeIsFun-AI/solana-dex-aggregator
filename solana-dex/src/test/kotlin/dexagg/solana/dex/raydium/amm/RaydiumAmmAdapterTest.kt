@@ -158,7 +158,7 @@ class RaydiumAmmAdapterTest {
     @Test
     fun `liveAccounts are both vaults`() {
         val static = assertNotNull(adapter.decodePool(key("58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2"), pool("sol-usdc")))
-        assertEquals(listOf(static.vaultA, static.vaultB), adapter.liveAccounts(static, pool("sol-usdc")))
+        assertEquals(listOf(static.vaultA, static.vaultB), adapter.liveAccounts(static, pool("sol-usdc"), emptyMap()))
     }
 
     @Test

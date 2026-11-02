@@ -23,9 +23,12 @@ internal object ClmmLayout {
     const val POOL_SQRT_PRICE = 253
     const val POOL_TICK_CURRENT = 269
     const val POOL_STATUS = 389
+    const val POOL_FEE_ON = 390
     const val POOL_TICK_ARRAY_BITMAP = 904
     const val POOL_BITMAP_BYTES = 128
     const val POOL_OPEN_TIME = 1080
+    const val POOL_DYNAMIC_FEE_INFO = 1096
+    const val POOL_DYNAMIC_FEE_INFO_BYTES = 80
 
     /** The scan slice: mint 0, mint 1, vault 0, vault 1 (4 keys). */
     const val KEYS_OFFSET = POOL_MINT_0
@@ -48,6 +51,8 @@ internal object ClmmLayout {
     const val TICK_INDEX = 0
     const val TICK_LIQUIDITY_NET = 4
     const val TICK_LIQUIDITY_GROSS = 20
+    const val TICK_ORDERS_AMOUNT = 124
+    const val TICK_PART_FILLED_ORDERS_REMAINING = 132
     const val TICKS_PER_ARRAY = 60
     const val TICK_ARRAY_INITIALIZED_COUNT = TICK_ARRAY_TICKS + TICKS_PER_ARRAY * TICK_STATE_SIZE
 

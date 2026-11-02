@@ -25,6 +25,10 @@ data class ClmmPoolState(
     val openTime: BigInteger,
     /** The 1024-bit tick array bitmap of the pool, as a number (bit 0 is the lowest bit of the first word). */
     val tickArrayBitmap: BigInteger,
+    /** Which token pays the fee (0 = the input token, 1 = token 0 only, 2 = token 1 only). */
+    val feeOn: Int = 0,
+    /** True if the dynamic fee data of the pool is not all zero (the dynamic fee is on). */
+    val dynamicFeeOn: Boolean = false,
 )
 
 /** The fields of a Raydium CLMM `AmmConfig`. Rates are in parts per million. */
@@ -43,7 +47,12 @@ data class ClmmTick(
     val liquidityNet: BigInteger,
     /** True if any position uses this tick (its gross liquidity is not zero). */
     val initialized: Boolean,
-)
+    /** True if limit orders sit on this tick (`orders_amount` or `part_filled_orders_remaining` is not zero). */
+    val hasLimitOrders: Boolean = false,
+) {
+    /** The program's `is_initialized`: the tick has liquidity or limit orders. */
+    val isInitialized: Boolean get() = initialized || hasLimitOrders
+}
 
 /** A decoded `TickArrayState`: 60 ticks from [startTickIndex]. */
 data class ClmmTickArray(
@@ -96,6 +105,10 @@ object ClmmDecoder {
             status = d[ClmmLayout.POOL_STATUS].toInt() and 0xff,
             openTime = ClmmLayout.u64(d, ClmmLayout.POOL_OPEN_TIME),
             tickArrayBitmap = ClmmLayout.leUnsigned(d, ClmmLayout.POOL_TICK_ARRAY_BITMAP, ClmmLayout.POOL_BITMAP_BYTES),
+            feeOn = d[ClmmLayout.POOL_FEE_ON].toInt() and 0xff,
+            dynamicFeeOn =
+                (ClmmLayout.POOL_DYNAMIC_FEE_INFO until ClmmLayout.POOL_DYNAMIC_FEE_INFO + ClmmLayout.POOL_DYNAMIC_FEE_INFO_BYTES)
+                    .any { d[it].toInt() != 0 },
         )
     }
 
@@ -127,6 +140,9 @@ object ClmmDecoder {
                     tick = ClmmLayout.i32(d, base + ClmmLayout.TICK_INDEX),
                     liquidityNet = ClmmLayout.i128(d, base + ClmmLayout.TICK_LIQUIDITY_NET),
                     initialized = ClmmLayout.u128(d, base + ClmmLayout.TICK_LIQUIDITY_GROSS).signum() != 0,
+                    hasLimitOrders =
+                        ClmmLayout.u64(d, base + ClmmLayout.TICK_ORDERS_AMOUNT).signum() != 0 ||
+                            ClmmLayout.u64(d, base + ClmmLayout.TICK_PART_FILLED_ORDERS_REMAINING).signum() != 0,
                 )
             }
         return ClmmTickArray(
