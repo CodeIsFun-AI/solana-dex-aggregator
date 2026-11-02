@@ -1,0 +1,9 @@
+{
+  "name": "orca-whirlpools-test-vectors",
+  "private": true,
+  "type": "module",
+  "description": "Makes vectors.csv for the Orca Whirlpools swap tests with the official Orca core SDK.",
+  "dependencies": {
+    "@orca-so/whirlpools-core": "3.1.1"
+  }
+}
