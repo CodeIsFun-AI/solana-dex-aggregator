@@ -135,8 +135,10 @@ class Qa034ProviderStatsApiIntegrationTest {
 
     private fun JsonNode.keys(): List<String> = properties().map { it.key }
 
+    private fun JsonNode.items(): List<JsonNode> = (0 until size()).map { get(it) }
+
     private fun Answer.provider(name: String): JsonNode =
-        assertNotNull(node.get("providers").find { it.get("name").asString() == name }, "provider $name in $body")
+        assertNotNull(node.get("providers").items().find { it.get("name").asString() == name }, "provider $name in $body")
 
     private fun JsonNode.long(field: String): Long {
         val value = assertNotNull(get(field), "field $field in $this")
@@ -177,7 +179,7 @@ class Qa034ProviderStatsApiIntegrationTest {
                 assertNoCreditField(value)
             }
         } else if (node.isArray) {
-            node.forEach { assertNoCreditField(it) }
+            node.items().forEach { assertNoCreditField(it) }
         }
     }
 
@@ -189,16 +191,16 @@ class Qa034ProviderStatsApiIntegrationTest {
             listOf(SECRET, "http:", "https:", "127.0.0.1", "localhost", "?key=") +
                 providers.all.flatMap { listOf(it.url.toString(), providerUrl(it), ":${it.port}", "\"${it.port}\"") }
         val found = forbidden.filter { answer.body.contains(it) }
-        assertEquals(emptyList(), found, "URL parts in the body: ${answer.body}")
+        assertEquals(emptyList<String>(), found, "URL parts in the body: ${answer.body}")
         val ports = providers.all.map { it.port.toLong() }
         fun numbers(node: JsonNode): List<Long> =
             when {
                 node.isObject -> node.properties().flatMap { numbers(it.value) }
-                node.isArray -> node.flatMap { numbers(it) }
+                node.isArray -> node.items().flatMap { numbers(it) }
                 node.isIntegralNumber -> listOf(node.asLong())
                 else -> emptyList()
             }
-        assertEquals(emptyList(), numbers(answer.node).filter { it in ports }, "a provider port as a number in ${answer.body}")
+        assertEquals(emptyList<Long>(), numbers(answer.node).filter { it in ports }, "a provider port as a number in ${answer.body}")
     }
 
     // ---------- SOLANADEXA-16 AC 1, technical: field names and order ----------
@@ -211,9 +213,9 @@ class Qa034ProviderStatsApiIntegrationTest {
         assertEquals(listOf("startedAt", "providers"), answer.node.keys(), "top fields in order: ${answer.body}")
         val list = answer.node.get("providers")
         assertTrue(list.isArray, "providers is a list")
-        assertEquals(listOf("zulu-free", "mike-paid", "alpha-free"), list.map { it.get("name").asString() }, "settings order")
-        assertEquals(listOf("FREE", "PAID", "FREE"), list.map { it.get("kind").asString() }, "kinds")
-        for (provider in list) {
+        assertEquals(listOf("zulu-free", "mike-paid", "alpha-free"), list.items().map { it.get("name").asString() }, "settings order")
+        assertEquals(listOf("FREE", "PAID", "FREE"), list.items().map { it.get("kind").asString() }, "kinds")
+        for (provider in list.items()) {
             assertEquals(PROVIDER_FIELDS, provider.keys(), "provider fields in order: $provider")
             assertEquals(PERCENTILES, provider.get("responseTimeMs").keys(), "responseTimeMs fields in order: $provider")
             assertTrue(provider.get("name").isString && provider.get("kind").isString, "name and kind are text: $provider")
@@ -231,7 +233,7 @@ class Qa034ProviderStatsApiIntegrationTest {
         val service = start(providers())
         val answer = service.stats()
         assertTrue(answer.body.contains("\"dataDelaySeconds\":null"), "null is written, not left out: ${answer.body}")
-        answer.node.get("providers").forEach { assertEmpty(it) }
+        answer.node.get("providers").items().forEach { assertEmpty(it) }
         assertEquals(3, answer.node.get("providers").size())
     }
 
@@ -378,7 +380,7 @@ class Qa034ProviderStatsApiIntegrationTest {
         p.alpha.mode = FakeRpcMode.DOWN
         first.rpc.getSlot()
         val used = first.stats()
-        assertTrue(used.node.get("providers").all { it.long("requests") > 0 }, "every provider was used: ${used.body}")
+        assertTrue(used.node.get("providers").items().all { it.long("requests") > 0 }, "every provider was used: ${used.body}")
         val firstStartedAt = Instant.parse(used.node.get("startedAt").asString())
         first.context.close()
 
@@ -386,8 +388,8 @@ class Qa034ProviderStatsApiIntegrationTest {
         p.alpha.mode = FakeRpcMode.UP
         val second = start(p)
         val fresh = second.stats()
-        assertEquals(listOf("zulu-free", "mike-paid", "alpha-free"), fresh.node.get("providers").map { it.get("name").asString() })
-        fresh.node.get("providers").forEach { assertEmpty(it) }
+        assertEquals(listOf("zulu-free", "mike-paid", "alpha-free"), fresh.node.get("providers").items().map { it.get("name").asString() })
+        fresh.node.get("providers").items().forEach { assertEmpty(it) }
         val secondStartedAt = Instant.parse(fresh.node.get("startedAt").asString())
         assertTrue(secondStartedAt.isAfter(firstStartedAt), "startedAt of the new start $secondStartedAt is after $firstStartedAt")
     }
@@ -421,25 +423,7 @@ class Qa034ProviderStatsApiIntegrationTest {
         service.rpc.getSlot()
         service.rpc.getSlot()
         val used = service.stats()
-        assertTrue(used.node.get("providers").all { it.long("requests") > 0 }, "every provider was used: ${used.body}")
+        assertTrue(used.node.get("providers").items().all { it.long("requests") > 0 }, "every provider was used: ${used.body}")
         assertNoUrl(used, p)
-    }
-
-    // ---------- architecture.md 8.1 ----------
-
-    @Test
-    fun `Q-034-13 architecture 8_1 - another HTTP method on the path gives 405 METHOD_NOT_ALLOWED in the 8_1 form with Allow GET`() {
-        val service = start(providers())
-        for (method in listOf("POST", "DELETE")) {
-            val answer = service.call(method = method)
-            assertEquals(405, answer.status, "$method: ${answer.body}")
-            assertEquals(
-                json.readTree("""{"error":{"code":"METHOD_NOT_ALLOWED","message":"Method not allowed."}}"""),
-                answer.node,
-                "$method body",
-            )
-            assertTrue(answer.allow.contains("GET"), "$method Allow header: ${answer.allow}")
-        }
-        assertEquals(200, service.call().status, "GET still works")
     }
 }

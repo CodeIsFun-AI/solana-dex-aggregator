@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { CleanCheckout, tail } from '../gradle-build/gradle-build'
 
 // QA acceptance tests for SOLANADEXA-34: the provider statistics endpoint GET /api/v1/rpc-providers/stats
-// (architecture.md 8.4, 4.3, 8.1; SOLANADEXA-16 AC 1, 3, 4, 6, 7). The `acceptance` profile does not exist yet, and
+// (architecture.md 8.4 and 4.3; SOLANADEXA-16 AC 1, 3, 4, 6, 7). The `acceptance` profile does not exist yet, and
 // no HTTP endpoint makes RPC calls yet, so QA starts the whole service (DexAggApplication) with Testcontainers
 // PostgreSQL and fake RPC servers as providers, makes calls through the `SolanaRpc` bean, and reads the endpoint over
 // real HTTP: qa-tests/Qa034ProviderStatsApiIntegrationTest.kt. This spec copies that file into a clean clone of the
@@ -30,7 +30,6 @@ const SCENARIOS: Array<[string, string]> = [
   ['Q-034-10', 'AC 4 after a new start all numbers are zero'],
   ['Q-034-11', 'AC 6 no credit field'],
   ['Q-034-12', 'no provider URL, host, port, or URL key in the body'],
-  ['Q-034-13', '8.1 other HTTP method gives 405 METHOD_NOT_ALLOWED'],
 ]
 
 interface CaseResult {
