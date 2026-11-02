@@ -20,7 +20,7 @@ interface QaClass {
 const QA_CLASSES: QaClass[] = [
   {
     source: 'Qa050RaydiumClmmSwapTest.kt',
-    target: 'solana-dex/src/test/kotlin/dexagg/solana/dex/raydium/clmm/qa049/Qa050RaydiumClmmSwapTest.kt',
+    target: 'solana-dex/src/test/kotlin/dexagg/solana/dex/raydium/clmm/qa050/Qa050RaydiumClmmSwapTest.kt',
     module: 'solana-dex',
     className: 'dexagg.solana.dex.raydium.clmm.qa050.Qa050RaydiumClmmSwapTest',
   },
