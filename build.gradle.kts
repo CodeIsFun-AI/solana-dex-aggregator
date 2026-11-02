@@ -24,6 +24,54 @@ val allowedModuleDependencies: Map<String, Set<String>> =
     )
 val testOnlyModule = ":test-support:fake-rpc"
 
+/**
+ * Problems of one module with the borders of architecture.md 2.2, read from its declared dependencies.
+ * Reading the declared dependencies does not resolve them, so this works while the build is configured.
+ */
+fun moduleDependencyProblems(module: Project): List<String> {
+    val modulePath = module.path
+    val allowed =
+        allowedModuleDependencies[modulePath]
+            ?: return listOf("Module '$modulePath' has no row in architecture.md 2.2.")
+    val mainDependencies =
+        listOf("compileClasspath", "runtimeClasspath")
+            .flatMap { module.configurations.getByName(it).allDependencies }
+    val testDependencies =
+        listOf("testCompileClasspath", "testRuntimeClasspath")
+            .flatMap { module.configurations.getByName(it).allDependencies }
+    val allowedText = if (allowed.isEmpty()) "nothing" else allowed.sorted().joinToString(", ")
+    val problems = mutableListOf<String>()
+    mainDependencies.filterIsInstance<ProjectDependency>().map { it.path }.distinct().forEach { used ->
+        if (used != modulePath && used !in allowed) {
+            val hint = if (used == testOnlyModule) " It may be used only in tests." else ""
+            problems +=
+                "Module '$modulePath' must not depend on module '$used' (architecture.md 2.2; " +
+                "'$modulePath' may use: $allowedText).$hint"
+        }
+    }
+    val mainModules = mainDependencies.filterIsInstance<ProjectDependency>().map { it.path }.toSet()
+    testDependencies.filterIsInstance<ProjectDependency>().map { it.path }.distinct().forEach { used ->
+        if (used !in mainModules && used != modulePath && used !in allowed && used != testOnlyModule) {
+            problems +=
+                "Module '$modulePath' must not depend on module '$used' in its tests " +
+                "(architecture.md 2.2; '$modulePath' may use: $allowedText, and '$testOnlyModule' in tests)."
+        }
+    }
+    if (modulePath == ":core") {
+        mainDependencies
+            .filterIsInstance<ExternalModuleDependency>()
+            .filterNot { it.group == "org.jetbrains.kotlin" && it.name.startsWith("kotlin-stdlib") }
+            .map { "${it.group}:${it.name}" }
+            .distinct()
+            .forEach { library ->
+                problems +=
+                    "Module ':core' must not depend on the library '$library' " +
+                    "(architecture.md 2.2: 'core' uses only the Kotlin standard library)."
+            }
+    }
+    return problems.toList()
+}
+
 val libsCatalog = extensions.getByType<VersionCatalogsExtension>().named("libs")
 
 spotless {
@@ -67,50 +115,7 @@ configure(subprojects.filter { it.childProjects.isEmpty() }) {
         useJUnitPlatform()
     }
 
-    val moduleDependencyProblems =
-        provider {
-            val modulePath = path
-            val allowed =
-                allowedModuleDependencies[modulePath]
-                    ?: return@provider listOf("Module '$modulePath' has no row in architecture.md 2.2.")
-            val mainDependencies =
-                listOf("compileClasspath", "runtimeClasspath")
-                    .flatMap { configurations.getByName(it).allDependencies }
-            val testDependencies =
-                listOf("testCompileClasspath", "testRuntimeClasspath")
-                    .flatMap { configurations.getByName(it).allDependencies }
-            val allowedText = if (allowed.isEmpty()) "nothing" else allowed.sorted().joinToString(", ")
-            val problems = mutableListOf<String>()
-            mainDependencies.filterIsInstance<ProjectDependency>().map { it.path }.distinct().forEach { used ->
-                if (used != modulePath && used !in allowed) {
-                    val hint = if (used == testOnlyModule) " It may be used only in tests." else ""
-                    problems +=
-                        "Module '$modulePath' must not depend on module '$used' (architecture.md 2.2; " +
-                        "'$modulePath' may use: $allowedText).$hint"
-                }
-            }
-            val mainModules = mainDependencies.filterIsInstance<ProjectDependency>().map { it.path }.toSet()
-            testDependencies.filterIsInstance<ProjectDependency>().map { it.path }.distinct().forEach { used ->
-                if (used !in mainModules && used != modulePath && used !in allowed && used != testOnlyModule) {
-                    problems +=
-                        "Module '$modulePath' must not depend on module '$used' in its tests " +
-                        "(architecture.md 2.2; '$modulePath' may use: $allowedText, and '$testOnlyModule' in tests)."
-                }
-            }
-            if (modulePath == ":core") {
-                mainDependencies
-                    .filterIsInstance<ExternalModuleDependency>()
-                    .filterNot { it.group == "org.jetbrains.kotlin" && it.name.startsWith("kotlin-stdlib") }
-                    .map { "${it.group}:${it.name}" }
-                    .distinct()
-                    .forEach { library ->
-                        problems +=
-                            "Module ':core' must not depend on the library '$library' " +
-                            "(architecture.md 2.2: 'core' uses only the Kotlin standard library)."
-                    }
-            }
-            problems.toList()
-        }
+    val moduleDependencyProblems = provider { moduleDependencyProblems(project) }
 
     val checkModuleDependencies =
         tasks.register("checkModuleDependencies") {
@@ -128,5 +133,18 @@ configure(subprojects.filter { it.childProjects.isEmpty() }) {
 
     tasks.matching { it.name == "check" }.configureEach {
         dependsOn(checkModuleDependencies)
+    }
+}
+
+// The border check runs when the build is configured, before Gradle builds the task graph, so that a forbidden
+// use that makes a cycle with an allowed use is reported by its border and not by Gradle's cycle error
+// (architecture.md 2.2, "Border check message"). The `checkModuleDependencies` tasks check the same rules again.
+gradle.projectsEvaluated {
+    val problems =
+        subprojects
+            .filter { it.childProjects.isEmpty() }
+            .flatMap { moduleDependencyProblems(it) }
+    if (problems.isNotEmpty()) {
+        throw GradleException(problems.joinToString(separator = "\n"))
     }
 }
