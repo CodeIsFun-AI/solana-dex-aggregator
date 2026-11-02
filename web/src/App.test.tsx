@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import indexHtml from '../index.html?raw'
 import { App } from './App'
 
@@ -14,8 +14,23 @@ function linkBar() {
 }
 
 describe('App shell (architecture.md 9.1, PD-28)', () => {
+  beforeEach(() => {
+    // The statistics page calls the API when it opens (architecture.md 9.4).
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response('{"startedAt":"2026-10-27T10:00:00Z","providers":[]}', {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      ),
+    )
+  })
+
   afterEach(() => {
     window.history.replaceState(null, '', '/')
+    vi.unstubAllGlobals()
   })
 
   it('shows the link bar with Quote, Compare, Statistics in this order', () => {
@@ -28,12 +43,21 @@ describe('App shell (architecture.md 9.1, PD-28)', () => {
   it.each([
     ['/', 'Quote'],
     ['/compare', 'Jupiter comparison'],
-    ['/stats', 'Provider statistics'],
   ])('shows on %s the link bar and only the heading "%s"', (path, heading) => {
     openAt(path)
     expect(linkBar()).toBeInTheDocument()
     expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual([heading])
     expect(screen.getByRole('main')).toHaveTextContent(new RegExp(`^${heading}$`))
+  })
+
+  it('shows on /stats the link bar, the heading "Provider statistics", and the statistics page', async () => {
+    openAt('/stats')
+    expect(linkBar()).toBeInTheDocument()
+    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual([
+      'Provider statistics',
+    ])
+    expect(await screen.findByText('Counted since: 2026-10-27T10:00:00Z')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument()
   })
 
   it.each([
