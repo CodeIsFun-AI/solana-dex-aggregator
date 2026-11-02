@@ -31,9 +31,18 @@ sealed interface RpcOutcome {
         val slot: Long,
     ) : RpcOutcome
 
-    /** The call failed with this [kind]; [rpcCode] is the JSON-RPC error code for [RpcErrorKind.RPC_ERROR]. */
+    /**
+     * The call failed with this [kind].
+     *
+     * @property rpcCode the JSON-RPC error code, for [RpcErrorKind.RPC_ERROR] only.
+     * @property httpStatus the HTTP status of the answer, for [RpcErrorKind.HTTP_STATUS] and [RpcErrorKind.RPC_ERROR]
+     *   only.
+     * @property rpcMessage the JSON-RPC error message from the provider's answer, for [RpcErrorKind.RPC_ERROR] only.
+     */
     data class Failure(
         val kind: RpcErrorKind,
         val rpcCode: Int? = null,
+        val httpStatus: Int? = null,
+        val rpcMessage: String? = null,
     ) : RpcOutcome
 }

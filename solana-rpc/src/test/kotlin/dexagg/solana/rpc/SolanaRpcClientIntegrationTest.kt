@@ -274,39 +274,138 @@ class SolanaRpcClientIntegrationTest {
         }
     }
 
+    /** Runs [call], which must fail; checks that it gave exactly one event, and gives the exception and the event. */
+    private fun failureOf(call: () -> Unit): Pair<RpcException, RpcCallEvent> {
+        observer.events.clear()
+        val error = assertFailsWith<RpcException> { call() }
+        assertEquals(1, observer.events.size)
+        val event = observer.events.single()
+        assertIs<RpcOutcome.Failure>(event.outcome)
+        return error to event
+    }
+
+    private val RpcCallEvent.failure get() = outcome as RpcOutcome.Failure
+
+    /** SOLANADEXA-78: the event values are the values of the thrown exception for the same call. */
+    private fun assertSameAsException(
+        error: RpcException,
+        event: RpcCallEvent,
+    ) {
+        assertEquals(error.providerName, event.providerName)
+        assertEquals(error.method, event.method)
+        assertEquals(error.kind, event.failure.kind)
+        assertEquals(error.rpcCode, event.failure.rpcCode)
+        assertEquals(error.httpStatus, event.failure.httpStatus)
+        assertEquals(error.rpcMessage, event.failure.rpcMessage)
+    }
+
     @Test
-    fun `the observer gets one failure event per call, for each error kind`() {
-        fun failureOf(call: () -> Unit): RpcOutcome.Failure {
-            observer.events.clear()
-            assertFailsWith<RpcException> { call() }
-            assertEquals(1, observer.events.size)
-            return assertIs<RpcOutcome.Failure>(observer.events.single().outcome)
-        }
-
+    fun `SOLANADEXA-78 mode DOWN gives an HTTP_STATUS event with status 503`() {
         server.mode = FakeRpcMode.DOWN
-        assertEquals(RpcOutcome.Failure(RpcErrorKind.HTTP_STATUS, null), failureOf { client().getSlot() })
+        val (error, event) = failureOf { client().getSlot() }
+        assertEquals(RpcOutcome.Failure(RpcErrorKind.HTTP_STATUS, rpcCode = null, httpStatus = 503, rpcMessage = null), event.outcome)
+        assertSameAsException(error, event)
+    }
 
-        server.mode = FakeRpcMode.RPC_ERROR
-        assertEquals(RpcOutcome.Failure(RpcErrorKind.RPC_ERROR, -32005), failureOf { client().getEpochInfo() })
-
-        server.mode = FakeRpcMode.UP
+    @Test
+    fun `SOLANADEXA-78 a refused method gives an RPC_ERROR event with code -32602, status 403, and the message`() {
         server.setRefusals(setOf("getAccountInfo"))
-        assertEquals(RpcOutcome.Failure(RpcErrorKind.RPC_ERROR, -32602), failureOf { client().getAccountInfo(accountA.pubkey) })
-
-        server.mode = FakeRpcMode.HANG
+        val (error, event) = failureOf { client().getAccountInfo(accountA.pubkey) }
         assertEquals(
-            RpcOutcome.Failure(RpcErrorKind.TIMEOUT, null),
-            failureOf { client(timeout = Duration.ofMillis(300)).getMultipleAccounts(listOf(accountA.pubkey)) },
+            RpcOutcome.Failure(RpcErrorKind.RPC_ERROR, rpcCode = -32602, httpStatus = 403, rpcMessage = "Refused by fake server"),
+            event.outcome,
         )
-        assertEquals("getMultipleAccounts", observer.events.single().method)
+        assertSameAsException(error, event)
+    }
 
-        val bad = FixedAnswerServer(200, "nope").also { closeables += it }
-        assertEquals(RpcOutcome.Failure(RpcErrorKind.BAD_RESPONSE, null), failureOf { client(url = bad.url).getSlot() })
+    @Test
+    fun `SOLANADEXA-78 mode RPC_ERROR gives an RPC_ERROR event with code -32005, status 200, and the server message`() {
+        server.mode = FakeRpcMode.RPC_ERROR
+        val (error, event) = failureOf { client().getEpochInfo() }
+        assertEquals(
+            RpcOutcome.Failure(RpcErrorKind.RPC_ERROR, rpcCode = -32005, httpStatus = 200, rpcMessage = "Node is unhealthy"),
+            event.outcome,
+        )
+        assertSameAsException(error, event)
+    }
+
+    @Test
+    fun `SOLANADEXA-78 TIMEOUT, TRANSPORT, and BAD_RESPONSE events have no HTTP status, code, or message`() {
+        server.mode = FakeRpcMode.HANG
+        val (timeoutError, timeout) =
+            failureOf { client(timeout = Duration.ofMillis(300)).getMultipleAccounts(listOf(accountA.pubkey)) }
+        assertEquals(RpcOutcome.Failure(RpcErrorKind.TIMEOUT, null, null, null), timeout.outcome)
+        assertEquals("getMultipleAccounts", timeout.method)
+        assertSameAsException(timeoutError, timeout)
 
         val stopped = FixedAnswerServer(200, "{}")
         val stoppedUrl = stopped.url
         stopped.close()
-        assertEquals(RpcOutcome.Failure(RpcErrorKind.TRANSPORT, null), failureOf { client(url = stoppedUrl).getSlot() })
+        val (transportError, transport) = failureOf { client(url = stoppedUrl).getSlot() }
+        assertEquals(RpcOutcome.Failure(RpcErrorKind.TRANSPORT, null, null, null), transport.outcome)
+        assertSameAsException(transportError, transport)
+
+        // The exception keeps the HTTP status of a BAD_RESPONSE answer; the event does not (architecture.md 4.1).
+        val bad = FixedAnswerServer(200, "nope").also { closeables += it }
+        val (badError, badEvent) = failureOf { client(url = bad.url).getSlot() }
+        assertEquals(RpcOutcome.Failure(RpcErrorKind.BAD_RESPONSE, null, null, null), badEvent.outcome)
+        assertEquals(badError.kind, badEvent.failure.kind)
+        assertEquals(badError.rpcCode, badEvent.failure.rpcCode)
+        assertEquals(badError.rpcMessage, badEvent.failure.rpcMessage)
+    }
+
+    @Test
+    fun `SOLANADEXA-78 an RPC_ERROR in a non-2xx answer keeps its own status, code, and message`() {
+        val other =
+            FixedAnswerServer(429, """{"jsonrpc":"2.0","error":{"code":-32429,"message":"Rate limit"},"id":1}""")
+                .also { closeables += it }
+        val (error, event) = failureOf { client(url = other.url).getAccountInfo(accountA.pubkey) }
+        assertEquals(
+            RpcOutcome.Failure(RpcErrorKind.RPC_ERROR, rpcCode = -32429, httpStatus = 429, rpcMessage = "Rate limit"),
+            event.outcome,
+        )
+        assertSameAsException(error, event)
+    }
+
+    @Test
+    fun `SOLANADEXA-78 method is the JSON-RPC method name in success and failure events of all five methods`() {
+        val names = listOf("getSlot", "getEpochInfo", "getAccountInfo", "getMultipleAccounts", "getProgramAccounts")
+        val calls: List<(SolanaRpc) -> Unit> =
+            listOf(
+                { it.getSlot() },
+                { it.getEpochInfo() },
+                { it.getAccountInfo(accountA.pubkey) },
+                { it.getMultipleAccounts(listOf(accountA.pubkey)) },
+                { it.getProgramAccounts(program, emptyList(), null, RecordingConsumer()) },
+            )
+        val rpc = client()
+        calls.forEach { it(rpc) }
+        assertEquals(names, observer.events.map { it.method })
+        assertTrue(observer.events.all { it.outcome is RpcOutcome.Success })
+
+        server.mode = FakeRpcMode.DOWN
+        observer.events.clear()
+        calls.forEach { call -> assertFailsWith<RpcException> { call(rpc) } }
+        assertEquals(names, observer.events.map { it.method })
+        assertTrue(observer.events.all { it.outcome is RpcOutcome.Failure })
+    }
+
+    @Test
+    fun `SOLANADEXA-78 a successful getEpochInfo gives an event whose slot is absoluteSlot`() {
+        server.slot = 987_654
+        val info = client().getEpochInfo()
+        assertEquals(987_654L, info.absoluteSlot)
+        val event = observer.events.single()
+        assertEquals("getEpochInfo", event.method)
+        assertEquals(RpcOutcome.Success(info.absoluteSlot), event.outcome)
+    }
+
+    @Test
+    fun `SOLANADEXA-78 getMultipleAccounts with 101 addresses is refused before sending and gives no event`() {
+        val addresses = (0 until 101).map { address(50, it) }
+        assertFailsWith<IllegalArgumentException> { client().getMultipleAccounts(addresses) }
+        assertEquals(0L, server.requestCount("getMultipleAccounts"))
+        assertTrue(observer.events.isEmpty())
     }
 
     // ---- Requests ----
