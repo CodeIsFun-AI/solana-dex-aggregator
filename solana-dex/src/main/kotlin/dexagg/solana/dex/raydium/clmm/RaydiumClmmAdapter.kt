@@ -9,6 +9,7 @@ import dexagg.solana.dex.pool.PoolKeys
 import dexagg.solana.dex.pool.PoolStatic
 import dexagg.solana.dex.pool.PriceFraction
 import dexagg.solana.dex.pool.SolanaAccount
+import dexagg.solana.dex.pool.SolanaPool
 import java.math.BigInteger
 
 /** The fixed data of a Raydium CLMM pool: the common keys, the `AmmConfig` address, the decimals, and the tick spacing. */
@@ -28,8 +29,8 @@ data class RaydiumClmmStatic(
  * The adapter of Raydium CLMM (architecture.md 6.4 and 6.5). Mint A is token 0, mint B is token 1.
  * [nextTickArrays] is how many initialized tick arrays [liveAccounts] names in each direction (default 3).
  *
- * This part decodes the accounts and names the live accounts. The swap math and [buildPool] come with
- * SOLANADEXA-50; until then [buildPool] gives a failure and [spotPrice] gives `null`.
+ * It decodes the accounts, names the live accounts, and builds the pool with the plain exact-input swap of the
+ * program (ADR-017). [spotPrice] comes with SOLANADEXA-63; until then it gives `null`.
  * Every function gives `null` or a failure for broken data; none of them throws for bad chain data.
  */
 class RaydiumClmmAdapter(
@@ -66,31 +67,21 @@ class RaydiumClmmAdapter(
      * The live accounts, in this order: vault A, vault B, `AmmConfig`, the bitmap extension, the tick array of the
      * current price, then the next initialized tick arrays above it, then the next ones below it.
      *
-     * The tick arrays come from the bitmap of the pool account only. The extension is not read yet at this point, so
-     * arrays outside the range of the pool bitmap are not named. To name them too, read the extension first and use
-     * the overload with the extension account.
+     * The tick arrays come from the bitmap of the pool account and, for arrays outside its range, from the bitmap
+     * extension in [lastAccounts] (the last read of this pool, ADR-016). Without a valid extension there, only the
+     * arrays of the pool bitmap are named.
      */
     override fun liveAccounts(
         static: PoolStatic,
         poolAccount: SolanaAccount,
-    ): List<Pubkey> = liveAccounts(static, poolAccount, null)
-
-    /** Like [liveAccounts], and the arrays outside the pool bitmap are found with [bitmapExtension] (if it is a valid one). */
-    fun liveAccounts(
-        static: PoolStatic,
-        poolAccount: SolanaAccount,
-        bitmapExtension: SolanaAccount?,
+        lastAccounts: Map<Pubkey, SolanaAccount?>,
     ): List<Pubkey> {
+        val extensionAddress = ClmmTickArrays.bitmapExtensionAddress(static.address, programId)
         val fixed =
-            listOfNotNull(
-                static.vaultA,
-                static.vaultB,
-                (static as? RaydiumClmmStatic)?.ammConfig,
-                ClmmTickArrays.bitmapExtensionAddress(static.address, programId),
-            )
+            listOfNotNull(static.vaultA, static.vaultB, (static as? RaydiumClmmStatic)?.ammConfig, extensionAddress)
         val pool = ClmmDecoder.pool(poolAccount, programId)
         if (pool == null || pool.tickSpacing == 0) return fixed
-        val extension = bitmapExtension?.let { ClmmDecoder.bitmapExtension(it, programId) }
+        val extension = decodeExtension(lastAccounts[extensionAddress], static.address)
         val current = ClmmTickArrays.startIndex(pool.tickCurrent, pool.tickSpacing)
 
         fun next(up: Boolean) =
@@ -99,13 +90,95 @@ class RaydiumClmmAdapter(
         return fixed + starts.map { ClmmTickArrays.tickArrayAddress(static.address, it, programId) }
     }
 
-    /** Not built yet: the swap math and the pool build come with SOLANADEXA-50. */
+    private fun decodeExtension(
+        account: SolanaAccount?,
+        pool: Pubkey,
+    ): ClmmBitmapExtension? = account?.let { ClmmDecoder.bitmapExtension(it, programId) }?.takeIf { it.poolId == pool }
+
     override fun buildPool(
         static: PoolStatic,
         poolAccount: SolanaAccount,
         accounts: Map<Pubkey, SolanaAccount?>,
         context: BuildContext,
-    ): BuildResult = BuildResult.Failed("The Raydium CLMM swap math is not built yet (SOLANADEXA-50).")
+    ): BuildResult {
+        val pool =
+            ClmmDecoder.pool(poolAccount, programId) ?: return BuildResult.Failed("The pool account is not a Raydium CLMM pool account.")
+        if ((pool.status and SWAP_DISABLED_MASK) != 0) {
+            return BuildResult.Failed("Swaps are switched off in the pool status ${pool.status}.")
+        }
+        if (BigInteger.valueOf(context.chainTime.epochSecond) <= pool.openTime) {
+            return BuildResult.Failed("The pool opens at ${pool.openTime} (seconds) and is not open yet.")
+        }
+        if (pool.feeOn != 0) {
+            return BuildResult.Failed("The pool takes the fee from a fixed token (fee_on ${pool.feeOn}); this is not supported (ADR-017).")
+        }
+        if (pool.dynamicFeeOn) return BuildResult.Failed("The pool uses the dynamic fee; this is not supported (ADR-017).")
+        if (pool.tickSpacing == 0) return BuildResult.Failed("The tick spacing of the pool is 0.")
+        if (pool.sqrtPriceX64 < ClmmSqrtMath.MIN_SQRT_PRICE_X64 || pool.sqrtPriceX64 >= ClmmSqrtMath.MAX_SQRT_PRICE_X64) {
+            return BuildResult.Failed("The square root price of the pool is out of range.")
+        }
+        val config =
+            accounts[pool.ammConfig]?.let { ClmmDecoder.config(it, programId) }
+                ?: return BuildResult.Failed("The AmmConfig account is missing or is not a Raydium CLMM AmmConfig.")
+        if (config.tradeFeeRate >= ClmmSqrtMath.FEE_RATE_DENOMINATOR) {
+            return BuildResult.Failed("The trade fee rate ${config.tradeFeeRate} is not valid.")
+        }
+        val extension =
+            decodeExtension(accounts[ClmmTickArrays.bitmapExtensionAddress(static.address, programId)], static.address)
+        val current = ClmmTickArrays.startIndex(pool.tickCurrent, pool.tickSpacing)
+        val math =
+            RaydiumClmmMath(
+                pool.sqrtPriceX64,
+                pool.liquidity,
+                pool.tickCurrent,
+                pool.tickSpacing,
+                config.tradeFeeRate,
+                ladder(static.address, pool, current, extension, accounts, up = false),
+                ladder(static.address, pool, current, extension, accounts, up = true),
+            )
+        return BuildResult.Built(
+            SolanaPool(
+                static.address,
+                dexName,
+                static.mintA,
+                static.mintB,
+                context.mintDataA,
+                context.mintDataB,
+                context.dataTime,
+                context.epoch,
+                math,
+            ),
+        )
+    }
+
+    /**
+     * The tick arrays of one direction, in the order of the program: the array of the current price if the bitmap marks
+     * it, else the next marked one; then the next marked ones. It stops at the first array that is not in [accounts]
+     * (or is not a tick array of this pool at that start index), so the swap never jumps over it (ADR-016).
+     */
+    private fun ladder(
+        poolAddress: Pubkey,
+        pool: ClmmPoolState,
+        current: Long,
+        extension: ClmmBitmapExtension?,
+        accounts: Map<Pubkey, SolanaAccount?>,
+        up: Boolean,
+    ): ClmmLadder {
+        fun nextAfter(start: Long) =
+            ClmmTickArrays.nextInitialized(start, up, 1, pool.tickSpacing, pool.tickArrayBitmap, extension).firstOrNull()
+
+        val startsInPoolArray = ClmmTickArrays.isInitialized(current, pool.tickSpacing, pool.tickArrayBitmap, extension)
+        var start: Long? = if (startsInPoolArray) current else nextAfter(current)
+        val arrays = mutableListOf<ClmmTickArray>()
+        while (start != null) {
+            val account = accounts[ClmmTickArrays.tickArrayAddress(poolAddress, start, programId)] ?: break
+            val array = ClmmDecoder.tickArray(account, programId) ?: break
+            if (array.poolId != poolAddress || array.startTickIndex.toLong() != start) break
+            arrays += array
+            start = nextAfter(start)
+        }
+        return if (arrays.isEmpty()) ClmmLadder.EMPTY else ClmmLadder(startsInPoolArray, arrays)
+    }
 
     override fun decodeKeys(
         address: Pubkey,
@@ -124,7 +197,7 @@ class RaydiumClmmAdapter(
         )
     }
 
-    /** Not built yet (SOLANADEXA-50). */
+    /** Not built yet (SOLANADEXA-63). */
     override fun spotPrice(
         static: PoolStatic,
         poolAccount: SolanaAccount,
@@ -132,6 +205,9 @@ class RaydiumClmmAdapter(
     ): PriceFraction? = null
 
     companion object {
+        /** Bit 4 of the pool status switches swaps off (`PoolStatusBitIndex::Swap`). */
+        private const val SWAP_DISABLED_MASK = 1 shl 4
+
         /** How many initialized tick arrays are read in each direction (architecture.md 6.5). */
         const val DEFAULT_NEXT_TICK_ARRAYS = 3
 

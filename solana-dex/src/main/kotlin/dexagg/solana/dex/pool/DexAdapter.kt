@@ -83,10 +83,15 @@ interface DexAdapter {
         account: SolanaAccount,
     ): PoolStatic?
 
-    /** The other accounts to read in this refresh, from the current [poolAccount]. */
+    /**
+     * The other accounts to read in this refresh, from the current [poolAccount]. [lastAccounts] is the map of the
+     * live accounts of the last read of this pool (empty if none); CLMM takes the bitmap extension from it to name the
+     * arrays beyond the pool bitmap (ADR-016). Adapters that do not need it ignore it.
+     */
     fun liveAccounts(
         static: PoolStatic,
         poolAccount: SolanaAccount,
+        lastAccounts: Map<Pubkey, SolanaAccount?>,
     ): List<Pubkey>
 
     /** Builds the pool; [accounts] maps each address of [liveAccounts] to its account, or `null` if it is missing. */

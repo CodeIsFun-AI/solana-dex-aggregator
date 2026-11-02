@@ -61,6 +61,7 @@ object RaydiumCpmmAdapter : DexAdapter {
     override fun liveAccounts(
         static: PoolStatic,
         poolAccount: SolanaAccount,
+        lastAccounts: Map<Pubkey, SolanaAccount?>,
     ): List<Pubkey> {
         val config =
             if (isPool(poolAccount)) {

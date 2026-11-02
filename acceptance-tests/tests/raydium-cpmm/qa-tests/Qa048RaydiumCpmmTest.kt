@@ -188,7 +188,7 @@ class Qa048RaydiumCpmmTest {
             assertEquals(fx.mint1, static.mintB, name)
             assertEquals(fx.vault0Address, static.vaultA, name)
             assertEquals(fx.vault1Address, static.vaultB, name)
-            val live = ADAPTER.liveAccounts(static, acc(fx.pool))
+            val live = ADAPTER.liveAccounts(static, acc(fx.pool), emptyMap())
             assertEquals(setOf(fx.vault0Address, fx.vault1Address, fx.configAddress), live.toSet(), name)
             assertEquals(3, live.size, name)
         }
@@ -407,7 +407,7 @@ class Qa048RaydiumCpmmTest {
             val changed = fx.pool.copyOf(size)
             assertNull(ADAPTER.decodePool(fx.address, acc(changed)), "size $size")
             assertTrue(ADAPTER.buildPool(good, acc(changed), accounts, context()) is BuildResult.Failed, "size $size")
-            ADAPTER.liveAccounts(good, acc(changed))
+            ADAPTER.liveAccounts(good, acc(changed), emptyMap())
         }
     }
 

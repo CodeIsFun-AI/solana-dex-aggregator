@@ -65,7 +65,7 @@ class RaydiumCpmmAdapterTest {
         config: SolanaAccount? = config(name),
     ): BuildResult {
         val static = assertNotNull(adapter.decodePool(key(address), pool))
-        val configKey = adapter.liveAccounts(static, pool)[2]
+        val configKey = adapter.liveAccounts(static, pool, emptyMap())[2]
         val accounts = mapOf(static.vaultA to vault(name, 0), static.vaultB to vault(name, 1), configKey to config)
         return adapter.buildPool(static, pool, accounts, context)
     }
@@ -136,7 +136,7 @@ class RaydiumCpmmAdapterTest {
         assertIs<BuildResult.Failed>(adapter.buildPool(static, SolanaAccount(ProgramIds.SPL_TOKEN, good.data), emptyMap(), context()))
         assertIs<BuildResult.Failed>(adapter.buildPool(static, SolanaAccount(owner, wrongTag), emptyMap(), context()))
         assertNull(adapter.spotPrice(static, cut, BigInteger.ONE to BigInteger.ONE))
-        assertEquals(2, adapter.liveAccounts(static, cut).size - 1)
+        assertEquals(2, adapter.liveAccounts(static, cut, emptyMap()).size - 1)
     }
 
     @Test
@@ -144,7 +144,7 @@ class RaydiumCpmmAdapterTest {
         val static = assertNotNull(adapter.decodePool(key(uselessAddress), pool("sol-useless")))
         assertEquals(
             listOf(static.vaultA, static.vaultB, key("D4FPEruKEHrG5TenZ2mpDGEfu1iUvTiqBxvpU8HLBvC2")),
-            adapter.liveAccounts(static, pool("sol-useless")),
+            adapter.liveAccounts(static, pool("sol-useless"), emptyMap()),
         )
     }
 
@@ -156,7 +156,7 @@ class RaydiumCpmmAdapterTest {
         assertIs<QuoteResult.Filled>(built.pool.quote(built.pool.tokenA, BigInteger.valueOf(1_000_000_000)))
         assertIs<BuildResult.Built>(build("sol-ego", egoAddress))
         val static = assertNotNull(adapter.decodePool(key(uselessAddress), pool("sol-useless")))
-        val configKey = adapter.liveAccounts(static, pool("sol-useless"))[2]
+        val configKey = adapter.liveAccounts(static, pool("sol-useless"), emptyMap())[2]
         val accounts =
             mapOf(
                 static.vaultA to vault("sol-useless", 0, ProgramIds.TOKEN_2022),
@@ -169,7 +169,7 @@ class RaydiumCpmmAdapterTest {
     @Test
     fun `build fails for a missing, wrong, or cut vault or AmmConfig`() {
         val static = assertNotNull(adapter.decodePool(key(uselessAddress), pool("sol-useless")))
-        val configKey = adapter.liveAccounts(static, pool("sol-useless"))[2]
+        val configKey = adapter.liveAccounts(static, pool("sol-useless"), emptyMap())[2]
         val p = pool("sol-useless")
         val v0 = vault("sol-useless", 0)
         val v1 = vault("sol-useless", 1)
