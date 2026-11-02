@@ -5,6 +5,7 @@ plugins {
 
 dependencies {
     implementation(platform(libs.spring.boot.bom))
+    implementation(project(":solana-rpc"))
     implementation(libs.spring.boot.starter.webmvc)
     implementation(libs.spring.boot.starter.jdbc)
     implementation(libs.spring.boot.starter.flyway)
@@ -16,6 +17,7 @@ dependencies {
     testImplementation(libs.spring.boot.testcontainers)
     testImplementation(libs.testcontainers.junit.jupiter)
     testImplementation(libs.testcontainers.postgresql)
+    testImplementation(project(":test-support:fake-rpc"))
 }
 
 tasks.bootRun {
