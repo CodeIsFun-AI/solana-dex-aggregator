@@ -162,9 +162,21 @@ class SolanaRpcClient(
             notify(method, started, RpcOutcome.Success(slot))
             return value
         } catch (e: RpcException) {
-            notify(method, started, RpcOutcome.Failure(e.kind, e.rpcCode))
+            notify(method, started, failureOutcome(e))
             throw e
         }
+    }
+
+    /** The observer outcome of [e], with the same values; the HTTP status only for the kinds of 4.1 that keep it. */
+    private fun failureOutcome(e: RpcException): RpcOutcome.Failure {
+        val isRpcError = e.kind == RpcErrorKind.RPC_ERROR
+        val keepsStatus = isRpcError || e.kind == RpcErrorKind.HTTP_STATUS
+        return RpcOutcome.Failure(
+            kind = e.kind,
+            rpcCode = if (isRpcError) e.rpcCode else null,
+            httpStatus = if (keepsStatus) e.httpStatus else null,
+            rpcMessage = if (isRpcError) e.rpcMessage else null,
+        )
     }
 
     private fun send(
