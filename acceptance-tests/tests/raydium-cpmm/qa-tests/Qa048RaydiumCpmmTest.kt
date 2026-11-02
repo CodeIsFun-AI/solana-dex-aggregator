@@ -498,8 +498,8 @@ class Qa048RaydiumCpmmTest {
             val pool = fx.pool.copyOf()
             putU64(pool, P_PROTOCOL_0, u64At(fx.vault0, 64) / BigInteger.TEN)
             putU64(pool, P_FUND_1, u64At(fx.vault1, 64) / BigInteger.valueOf(3))
-            val a = u64At(fx.vault0, 64) - u64At(pool, P_PROTOCOL_0)
-            val b = u64At(fx.vault1, 64) - u64At(pool, P_FUND_1)
+            val a = u64At(fx.vault0, 64) - u64At(pool, P_PROTOCOL_0) - u64At(pool, P_FUND_0) - u64At(pool, P_CREATOR_0)
+            val b = u64At(fx.vault1, 64) - u64At(pool, P_PROTOCOL_1) - u64At(pool, P_FUND_1) - u64At(pool, P_CREATOR_1)
             val price = assertNotNull(ADAPTER.spotPrice(static, acc(pool), Pair(u64At(fx.vault0, 64), u64At(fx.vault1, 64))), name)
             assertEquals(b * price.denominator, a * price.numerator, name)
             // An empty pool has no price.
