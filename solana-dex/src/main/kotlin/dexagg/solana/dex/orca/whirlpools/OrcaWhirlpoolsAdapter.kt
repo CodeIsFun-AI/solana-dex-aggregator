@@ -9,6 +9,7 @@ import dexagg.solana.dex.pool.PoolKeys
 import dexagg.solana.dex.pool.PoolStatic
 import dexagg.solana.dex.pool.PriceFraction
 import dexagg.solana.dex.pool.SolanaAccount
+import dexagg.solana.dex.pool.SolanaPool
 import java.math.BigInteger
 
 /** The fixed data of a Whirlpool: the common keys, the config address, the tick spacing, and the fee tier index. */
@@ -30,8 +31,8 @@ data class OrcaWhirlpoolsStatic(
  * The adapter of Orca Whirlpools (architecture.md 6.4 and 6.5). Mint A is `token_mint_a`, mint B is `token_mint_b`.
  * [nextTickArrays] is how many tick arrays [liveAccounts] names in each direction after the current one (default 3).
  *
- * This part decodes the accounts and names the live accounts. The swap math and [buildPool] come with
- * SOLANADEXA-52; until then [buildPool] gives a failure and [spotPrice] gives `null`.
+ * It decodes the accounts, names the live accounts, and builds the pool with the exact-input swap of the program
+ * (static and adaptive fee, both tick array formats). [spotPrice] comes with SOLANADEXA-63; until then it gives `null`.
  * Every function gives `null` or a failure for broken data; none of them throws for bad chain data.
  */
 class OrcaWhirlpoolsAdapter(
@@ -90,13 +91,85 @@ class OrcaWhirlpoolsAdapter(
         return fixed + arrays + oracle
     }
 
-    /** Not built yet (SOLANADEXA-52). */
     override fun buildPool(
         static: PoolStatic,
         poolAccount: SolanaAccount,
         accounts: Map<Pubkey, SolanaAccount?>,
         context: BuildContext,
-    ): BuildResult = BuildResult.Failed("The Orca Whirlpools swap math is not built yet (SOLANADEXA-52).")
+    ): BuildResult {
+        val pool =
+            WhirlpoolDecoder.pool(poolAccount, programId)
+                ?: return BuildResult.Failed("The pool account is not a Whirlpool account.")
+        if (pool.tickSpacing == 0) return BuildResult.Failed("The tick spacing of the pool is 0.")
+        if (pool.sqrtPrice < WhirlpoolTickMath.MIN_SQRT_PRICE || pool.sqrtPrice > WhirlpoolTickMath.MAX_SQRT_PRICE) {
+            return BuildResult.Failed("The square root price of the pool is out of range.")
+        }
+        if (pool.feeRate >= MAX_FEE_RATE_EXCLUSIVE) return BuildResult.Failed("The fee rate ${pool.feeRate} is not valid.")
+        val chainSeconds = context.chainTime.epochSecond
+        val adaptive =
+            if (pool.usesAdaptiveFee) {
+                val oracle =
+                    accounts[WhirlpoolTickArrays.oracleAddress(static.address, programId)]
+                        ?.let { WhirlpoolDecoder.oracle(it, programId) }
+                        ?.takeIf { it.whirlpool == static.address }
+                        ?: return BuildResult.Failed("The oracle account of the adaptive fee pool is missing or not valid.")
+                if (oracle.tradeEnableTimestamp > BigInteger.valueOf(chainSeconds)) {
+                    return BuildResult.Failed("Trading in the pool starts at ${oracle.tradeEnableTimestamp} (seconds) and has not started.")
+                }
+                WhirlpoolAdaptiveInput(oracle, chainSeconds)
+            } else {
+                null
+            }
+        val math =
+            OrcaWhirlpoolsMath(
+                pool.sqrtPrice,
+                pool.liquidity,
+                pool.tickCurrentIndex,
+                pool.tickSpacing,
+                pool.feeRate.toLong(),
+                ladder(static.address, pool, accounts, up = false),
+                ladder(static.address, pool, accounts, up = true),
+                adaptive,
+            )
+        if (!math.feeReady()) return BuildResult.Failed("The adaptive fee of the pool cannot be computed at the chain time.")
+        return BuildResult.Built(
+            SolanaPool(
+                static.address,
+                dexName,
+                static.mintA,
+                static.mintB,
+                context.mintDataA,
+                context.mintDataB,
+                context.dataTime,
+                context.epoch,
+                math,
+            ),
+        )
+    }
+
+    /**
+     * The tick arrays of one direction in the order of the program: the array of the current tick (for a swap up, of
+     * the current tick plus one tick spacing), then the next ones in the direction. It stops at the first array that
+     * is missing or is not a tick array of this pool at that start index, so a missing array has no liquidity.
+     */
+    private fun ladder(
+        poolAddress: Pubkey,
+        pool: WhirlpoolState,
+        accounts: Map<Pubkey, SolanaAccount?>,
+        up: Boolean,
+    ): List<WhirlpoolTickArray> {
+        val span = WhirlpoolTickArrays.ticksPerArray(pool.tickSpacing)
+        var start = WhirlpoolTickArrays.startIndex(pool.tickCurrentIndex + if (up) pool.tickSpacing else 0, pool.tickSpacing)
+        val arrays = mutableListOf<WhirlpoolTickArray>()
+        while (WhirlpoolTickArrays.isValidStart(start, pool.tickSpacing)) {
+            val account = accounts[WhirlpoolTickArrays.tickArrayAddress(poolAddress, start, programId)] ?: break
+            val array = WhirlpoolDecoder.tickArray(account, programId) ?: break
+            if (array.whirlpool != poolAddress || array.startTickIndex.toLong() != start) break
+            arrays += array
+            start += if (up) span else -span
+        }
+        return arrays
+    }
 
     override fun decodeKeys(
         address: Pubkey,
@@ -125,6 +198,9 @@ class OrcaWhirlpoolsAdapter(
     companion object {
         /** How many tick arrays are read in each direction after the current one (architecture.md 6.5). */
         const val DEFAULT_NEXT_TICK_ARRAYS = 3
+
+        /** The fee rate is in parts per million and must be below this (the program allows at most 60,000). */
+        private const val MAX_FEE_RATE_EXCLUSIVE = 1_000_000
 
         /** The Orca Whirlpools program address. */
         val PROGRAM_ID: Pubkey = Pubkey.fromBase58("whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc")
