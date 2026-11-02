@@ -380,7 +380,8 @@ class Qa046SolanaPoolTest {
 
     @Test
     fun `Q-046-24 AC 13-11 the build file of core uses no other project module`() {
-        val build = File("../core/build.gradle.kts").readText()
+        val build =
+            File("../core/build.gradle.kts").readLines().filterNot { it.trim().startsWith("//") }.joinToString("\n")
         assertTrue(!Regex("project\\(").containsMatchIn(build), "core must not depend on a project module")
     }
 }
