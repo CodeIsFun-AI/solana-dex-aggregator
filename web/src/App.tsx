@@ -1,19 +1,28 @@
 // The web UI shell (architecture.md 9.1, PD-28): one link bar on every page, then the page.
+import type { ComponentType } from 'react'
+import { StatsPage } from './pages/StatsPage'
 import { Link } from './routing/Link'
 import { pageFor, usePathname } from './routing/router'
 
-/** The page headings of architecture.md 9.1. A page not built yet shows only its heading. */
-const pages: Readonly<Record<string, string>> = {
-  '/': 'Quote',
-  '/compare': 'Jupiter comparison',
-  '/stats': 'Provider statistics',
+interface Page {
+  heading: string
+  /** The page content under the heading. A page not built yet has none. */
+  content?: ComponentType
 }
 
-const NOT_FOUND_HEADING = 'Page not found'
+/** The pages and headings of architecture.md 9.1. */
+const pages: Readonly<Record<string, Page>> = {
+  '/': { heading: 'Quote' },
+  '/compare': { heading: 'Jupiter comparison' },
+  '/stats': { heading: 'Provider statistics', content: StatsPage },
+}
+
+const NOT_FOUND_PAGE: Page = { heading: 'Page not found' }
 
 /** The whole web UI: the link bar and the page of the address now. */
 export function App() {
-  const heading = pageFor(pages, usePathname(), NOT_FOUND_HEADING)
+  const page = pageFor(pages, usePathname(), NOT_FOUND_PAGE)
+  const Content = page.content
   return (
     <>
       <nav>
@@ -21,7 +30,8 @@ export function App() {
         <Link to="/stats">Statistics</Link>
       </nav>
       <main>
-        <h1>{heading}</h1>
+        <h1>{page.heading}</h1>
+        {Content !== undefined && <Content />}
       </main>
     </>
   )
