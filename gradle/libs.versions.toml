@@ -7,6 +7,7 @@ spring-boot = "4.1.2"
 spotless = "8.10.4"
 ktlint = "1.8.0"
 mockk = "1.14.11"
+hdrhistogram = "2.2.2"
 
 [libraries]
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
@@ -21,6 +22,7 @@ spring-boot-testcontainers = { module = "org.springframework.boot:spring-boot-te
 flyway-postgresql = { module = "org.flywaydb:flyway-database-postgresql" }
 postgresql = { module = "org.postgresql:postgresql" }
 kotlin-reflect = { module = "org.jetbrains.kotlin:kotlin-reflect" }
+hdrhistogram = { module = "org.hdrhistogram:HdrHistogram", version.ref = "hdrhistogram" }
 jackson-databind = { module = "tools.jackson.core:jackson-databind" }
 testcontainers-junit-jupiter = { module = "org.testcontainers:testcontainers-junit-jupiter" }
 testcontainers-postgresql = { module = "org.testcontainers:testcontainers-postgresql" }
