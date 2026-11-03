@@ -37,6 +37,7 @@ class RpcProviderPoolIntegrationTest {
     private fun pool(
         requestTimeout: Duration = Duration.ofSeconds(2),
         f1MaxAccounts: Int = 100,
+        maxAccountsByName: Map<String, Int> = emptyMap(),
         providers: List<Triple<String, RpcProviderKind, FakeRpcServer>> =
             listOf(
                 Triple("F1", RpcProviderKind.FREE, f1),
@@ -50,7 +51,7 @@ class RpcProviderPoolIntegrationTest {
                     name = name,
                     kind = kind,
                     rpc = SolanaRpcClient(name, server.url, requestTimeout, observer),
-                    maxAccounts = if (name == "F1") f1MaxAccounts else 100,
+                    maxAccounts = maxAccountsByName[name] ?: if (name == "F1") f1MaxAccounts else 100,
                 )
             }
         return RpcProviderPool(poolProviders, PROBE_INTERVAL).also {
@@ -311,6 +312,42 @@ class RpcProviderPoolIntegrationTest {
         // Calls within the limit still go to F1.
         repeat(4) { pool.getMultipleAccounts(eleven.take(10)) }
         assertEquals(2, f1.requestCount("getMultipleAccounts"))
+    }
+
+    @Test
+    fun `SOLANADEXA-10 AC 2 and AC 7 - F1 10, F2 100, paid - 100 addresses go only to F2, F1 still gets 10 and other methods`() {
+        val pool = pool(f1MaxAccounts = 10)
+        val hundred = (1..100).map { address(it) }
+        repeat(6) { pool.getMultipleAccounts(hundred) }
+        assertEquals(0, f1.requestCount("getMultipleAccounts"))
+        assertEquals(6, f2.requestCount("getMultipleAccounts"))
+        assertEquals(0, paid.total())
+        repeat(4) { pool.getMultipleAccounts(hundred.take(10)) }
+        repeat(4) { pool.getSlot() }
+        assertEquals(2, f1.requestCount("getMultipleAccounts"))
+        assertTrue(f1.requestCount("getSlot") > 0)
+        assertEquals(0, paid.total())
+    }
+
+    @Test
+    fun `every provider skipped by max-accounts - NoProviderAvailable with no request, no error, all stay up`() {
+        val pool = pool(maxAccountsByName = mapOf("F1" to 10, "F2" to 20, "P" to 30))
+        val fifty = (1..50).map { address(it) }
+        val failure = assertFailsWith<NoProviderAvailableException> { pool.getMultipleAccounts(fifty) }
+        assertTrue(failure.errors.isEmpty())
+        assertEquals(0, f1.total() + f2.total() + paid.total())
+        assertTrue(observer.events.isEmpty())
+        assertTrue(pool.isUp("F1") && pool.isUp("F2") && pool.isUp("P"))
+    }
+
+    @Test
+    fun `a skipped free provider does not stop the paid one from taking the call when the other free ones fail`() {
+        val pool = pool(f1MaxAccounts = 10)
+        f2.mode = FakeRpcMode.DOWN
+        val eleven = (1..11).map { address(it) }
+        assertEquals(11, pool.getMultipleAccounts(eleven).accounts.size)
+        assertEquals(0, f1.total())
+        assertEquals(1, paid.requestCount("getMultipleAccounts"))
     }
 
     @Test
