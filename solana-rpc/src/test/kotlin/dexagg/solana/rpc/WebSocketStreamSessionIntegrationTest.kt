@@ -171,30 +171,13 @@ class WebSocketStreamSessionIntegrationTest {
 
     @Test
     fun `a session is not live while a subscription is not confirmed`() {
-        server.streamMode = StreamMode.SILENT
+        // The fake rejects a program that is not an address, so its confirmation never comes (4.6, first condition).
+        // The slot subscription is confirmed and slots arrive, so the other two conditions hold.
         val session = session()
-        session.open(listOf(ProgramSubscription(program)), events::add)
-        awaitCondition("both subscriptions made") {
-            server.streamSubscriptionCount("programSubscribe") == 1 && server.streamSubscriptionCount("slotSubscribe") == 1
-        }
-        server.streamMode = StreamMode.UP
-        server.slot = 3 // a slot notification comes, but no confirmation of the program ever came
-        // The fake may still answer the last request (slotSubscribe) if the mode changed while it handled it (4.4).
-        // The program request was handled before it, on the same connection, so its confirmation never comes.
-        // A session that is fully confirmed is the barrier: its Slot shows that the fake has sent the slot change to all.
-        val barrierEvents = LinkedBlockingQueue<StreamEvent>()
-        val barrier = session()
-        barrier.open(listOf(ProgramSubscription(otherProgram)), barrierEvents::add)
-        repeat(2) { assertIs<StreamEvent.Subscribed>(barrierEvents.poll(10, TimeUnit.SECONDS) ?: fail("no confirmation")) }
-        server.slot = 4
-        while (barrierEvents.poll(10, TimeUnit.SECONDS) ?: fail("no slot for the barrier") !is StreamEvent.Slot) {
-            // wait for the barrier's Slot
-        }
-        val seen = generateSequence { events.poll() }.toList()
-        assertTrue(
-            seen.none { it is StreamEvent.Subscribed && it.target == program },
-            "no event for an unconfirmed subscription",
-        )
+        session.open(listOf(ProgramSubscription("not-an-address")), events::add)
+        assertEquals("slot", assertIs<StreamEvent.Subscribed>(next()).target)
+        server.slot = 3
+        assertEquals(3, assertIs<StreamEvent.Slot>(next()).slot)
         assertFalse(session.isLive(clock.instant()))
         assertNull(session.liveSince)
     }
