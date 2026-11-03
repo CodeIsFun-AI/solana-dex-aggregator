@@ -67,7 +67,9 @@ class UnexpectedErrorHandler {
                     .body(ApiErrorBody(ApiError(ApiErrorCode.METHOD_NOT_ALLOWED.name, ApiErrorCode.METHOD_NOT_ALLOWED.message)))
             }
 
-            exception is TypeMismatchException || exception is HttpMessageNotReadableException -> {
+            exception is TypeMismatchException ||
+                exception is HttpMessageNotReadableException ||
+                isUnreadableParameters(exception) -> {
                 ApiErrorCode.REQUEST_NOT_VALID.toResponse()
             }
 
@@ -83,6 +85,13 @@ class UnexpectedErrorHandler {
                 null
             }
         }
+
+    /**
+     * Parameters the server cannot read (bytes that are not UTF-8, too many parameters): Tomcat throws its
+     * `InvalidParameterException` when the parameters are first read. Checked by name, so `app` needs no Tomcat class.
+     */
+    private fun isUnreadableParameters(exception: Throwable): Boolean =
+        exception.javaClass.name == "org.apache.tomcat.util.http.InvalidParameterException"
 
     /**
      * Only the exception itself is checked, never its causes: a failure while talking to a provider,
