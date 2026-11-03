@@ -10,7 +10,9 @@ import dexagg.solana.dex.pool.PoolStatic
 import dexagg.solana.dex.pool.PriceFraction
 import dexagg.solana.dex.pool.SolanaAccount
 import dexagg.solana.dex.pool.SolanaPool
+import java.math.BigDecimal
 import java.math.BigInteger
+import java.math.MathContext
 
 /** The fixed data of a DLMM pair: the common keys (token X is mint A, reserve X is vault A) and the bin step. */
 data class MeteoraDlmmStatic(
@@ -28,7 +30,7 @@ data class MeteoraDlmmStatic(
  * (default 3).
  *
  * This part decodes the accounts, names the live accounts, and builds the pool with the swap math
- * ([MeteoraDlmmMath]). [spotPrice] comes with a later task and gives `null` until then.
+ * ([MeteoraDlmmMath]). [spotPrice] gives the price of the active bin.
  * Every function gives `null` or a failure for broken data; none of them throws for bad chain data.
  */
 class MeteoraDlmmAdapter(
@@ -202,12 +204,29 @@ class MeteoraDlmmAdapter(
         )
     }
 
-    /** Not built yet (a later task). */
+    /**
+     * The price of the active bin: `(1 + binStep / 10,000) ^ activeId`, as a `BigDecimal` with 30 digits, turned into a
+     * fraction. `null` if the account is not a pair or the pair is not enabled. For USD prices only, never for swap math.
+     */
     override fun spotPrice(
         static: PoolStatic,
         poolAccount: SolanaAccount,
         vaultAmounts: Pair<BigInteger, BigInteger>,
-    ): PriceFraction? = null
+    ): PriceFraction? {
+        val pair = DlmmDecoder.pair(poolAccount, programId) ?: return null
+        if (pair.status != PAIR_ENABLED) return null
+        val base = BigDecimal.ONE + BigDecimal(pair.binStep).divide(BigDecimal(BASIS_POINT_MAX), PRICE_DIGITS)
+        val power = base.pow(Math.abs(pair.activeId), PRICE_DIGITS)
+        val price = if (pair.activeId < 0) BigDecimal.ONE.divide(power, PRICE_DIGITS) else power
+        if (price.signum() <= 0) return null
+        val unscaled = price.unscaledValue()
+        val scale = price.scale()
+        return if (scale >= 0) {
+            PriceFraction(unscaled, BigInteger.TEN.pow(scale))
+        } else {
+            PriceFraction(unscaled * BigInteger.TEN.pow(-scale), BigInteger.ONE)
+        }
+    }
 
     companion object {
         /** How many bin arrays with liquidity are read in each direction after the active one (architecture.md 6.5). */
@@ -217,6 +236,7 @@ class MeteoraDlmmAdapter(
         private const val ACTIVATION_BY_SLOT = 0
         private const val ACTIVATION_BY_TIME = 1
         private const val BASIS_POINT_MAX = 10_000L
+        private val PRICE_DIGITS = MathContext(30)
 
         /** The Meteora DLMM program address. */
         val PROGRAM_ID: Pubkey = Pubkey.fromBase58("LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo")
