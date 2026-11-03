@@ -7,6 +7,7 @@ dependencies {
     implementation(platform(libs.spring.boot.bom))
     implementation(project(":solana-rpc"))
     implementation(project(":solana-dex"))
+    implementation(project(":solana-indexer"))
     implementation(libs.spring.boot.starter.webmvc)
     implementation(libs.spring.boot.starter.jdbc)
     implementation(libs.spring.boot.starter.flyway)
@@ -19,6 +20,7 @@ dependencies {
     testImplementation(libs.testcontainers.junit.jupiter)
     testImplementation(libs.testcontainers.postgresql)
     testImplementation(project(":test-support:fake-rpc"))
+    testImplementation(testFixtures(project(":solana-indexer")))
 }
 
 tasks.bootRun {
