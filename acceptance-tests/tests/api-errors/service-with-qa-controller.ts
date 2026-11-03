@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CleanCheckout, run } from '../gradle-build/gradle-build'
 
-const CONTROLLER_SOURCE = join(__dirname, 'qa-controller', 'dexagg', 'app', 'qa028', 'Qa028Controller.java')
+const DEFAULT_CONTROLLER_SOURCE = join(__dirname, 'qa-controller', 'dexagg', 'app', 'qa028', 'Qa028Controller.java')
 
 /** A free local TCP port. */
 async function freePort(): Promise<number> {
@@ -34,7 +34,10 @@ export class ServiceWithQaController {
   private log = ''
   baseUrl = ''
 
-  constructor() {
+  private readonly controllerSource: string
+
+  constructor(controllerSource: string = DEFAULT_CONTROLLER_SOURCE) {
+    this.controllerSource = controllerSource
     this.checkout = new CleanCheckout()
     const build = this.checkout.gradle(':app:bootJar')
     if (build.code !== 0) throw new Error(`bootJar failed: ${build.output.slice(-4000)}`)
@@ -54,7 +57,7 @@ export class ServiceWithQaController {
     const unpack = run('jar', ['xf', this.jar], unpacked)
     if (unpack.code !== 0) throw new Error(`jar xf failed: ${unpack.output}`)
     const classPath = `${join(unpacked, 'BOOT-INF', 'classes')}:${join(unpacked, 'BOOT-INF', 'lib', '*')}`
-    const compile = run('javac', ['-parameters', '-d', classes, '-cp', classPath, CONTROLLER_SOURCE], this.workDir)
+    const compile = run('javac', ['-parameters', '-d', classes, '-cp', classPath, this.controllerSource], this.workDir)
     if (compile.code !== 0) throw new Error(`javac failed: ${compile.output}`)
     const pack = run('jar', ['cf', join(plugin, 'qa-028-controller.jar'), '-C', classes, '.'], this.workDir)
     if (pack.code !== 0) throw new Error(`jar cf failed: ${pack.output}`)
