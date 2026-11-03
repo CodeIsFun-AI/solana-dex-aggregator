@@ -110,6 +110,9 @@ class ApiErrorFormatIntegrationTest {
             "NOT_ENOUGH_LIQUIDITY | 422 | Not enough liquidity for this amount. A smaller amount may work.",
             "DATA_TOO_OLD         | 503 | Pool data is too old. Try again in a few seconds.",
             "INTERNAL_ERROR       | 500 | Internal error.",
+            "NOT_FOUND            | 404 | Not found.",
+            "METHOD_NOT_ALLOWED   | 405 | Method not allowed.",
+            "REQUEST_NOT_VALID    | 400 | Request not valid.",
         ],
     )
     fun `each error code gives its status and the shared body`(
@@ -125,7 +128,7 @@ class ApiErrorFormatIntegrationTest {
     }
 
     @Test
-    fun `the error code type has exactly the seven codes of architecture 8_1`() {
+    fun `the error code type has exactly the ten codes of architecture 8_1`() {
         assertEquals(
             listOf(
                 "AMOUNT_NOT_VALID",
@@ -135,6 +138,9 @@ class ApiErrorFormatIntegrationTest {
                 "NOT_ENOUGH_LIQUIDITY",
                 "DATA_TOO_OLD",
                 "INTERNAL_ERROR",
+                "NOT_FOUND",
+                "METHOD_NOT_ALLOWED",
+                "REQUEST_NOT_VALID",
             ),
             ApiErrorCode.entries.map { it.name },
         )
