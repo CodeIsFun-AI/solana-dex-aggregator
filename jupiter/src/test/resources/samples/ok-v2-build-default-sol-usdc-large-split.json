@@ -1,0 +1,54 @@
+{
+  "request": {
+    "method": "GET",
+    "url": "https://api.jup.ag/swap/v2/build?inputMint=So11111111111111111111111111111111111111112&outputMint=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v&amount=50000000000000&slippageBps=50&dexes=Raydium%2CRaydium+CP%2CRaydium+CLMM%2CWhirlpool%2CMeteora+DLMM&taker=GkwFnmMDvn3HGMpJpWBg8tgJxr3NxNvg3AXxvXVPbRGJ"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "x-ratelimit-remaining": "1",
+      "x-ratelimit-current": "4",
+      "x-ratelimit-reset": "1793521851"
+    },
+    "body": {
+      "inputMint": "So11111111111111111111111111111111111111112",
+      "outputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "inAmount": "50000000000000",
+      "outAmount": "4331313953303",
+      "otherAmountThreshold": "4309657383537",
+      "swapMode": "ExactIn",
+      "slippageBps": 50,
+      "priceImpactPct": "0.0916931509874519927050159256",
+      "routePlan": [
+        {
+          "percent": 55.69,
+          "bps": 5569,
+          "swapInfo": {
+            "ammKey": "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE",
+            "label": "Whirlpool",
+            "inputMint": "So11111111111111111111111111111111111111112",
+            "outputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "inAmount": "27846362820234",
+            "outAmount": "2586745401330"
+          }
+        },
+        {
+          "percent": 44.31,
+          "bps": 4431,
+          "swapInfo": {
+            "ammKey": "58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2",
+            "label": "Raydium",
+            "inputMint": "So11111111111111111111111111111111111111112",
+            "outputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "inAmount": "22153637179766",
+            "outAmount": "1744568551973"
+          }
+        }
+      ],
+      "tipInstruction": null,
+      "transactionVersion": 0
+    }
+  },
+  "note": "Real answer of 2026-11-01. Transaction-building fields removed to keep the sample short: computeBudgetInstructions, setupInstructions, swapInstruction, cleanupInstruction, otherInstructions, addressesByLookupTableAddress, blockhashWithMetadata"
+}

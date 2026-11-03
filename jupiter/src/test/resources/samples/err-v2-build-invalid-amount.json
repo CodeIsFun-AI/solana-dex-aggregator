@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "GET",
+    "url": "https://api.jup.ag/swap/v2/build?inputMint=So11111111111111111111111111111111111111112&outputMint=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v&amount=0&slippageBps=50&taker=GkwFnmMDvn3HGMpJpWBg8tgJxr3NxNvg3AXxvXVPbRGJ"
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "Content-Type": "application/json",
+      "x-ratelimit-remaining": "1",
+      "x-ratelimit-current": "4",
+      "x-ratelimit-reset": "1793521998"
+    },
+    "body": {
+      "error": "Invalid amount"
+    }
+  },
+  "note": "Real answer of 2026-11-01, unchanged."
+}

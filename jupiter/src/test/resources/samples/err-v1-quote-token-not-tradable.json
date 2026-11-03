@@ -1,0 +1,20 @@
+{
+  "request": {
+    "method": "GET",
+    "url": "https://api.jup.ag/swap/v1/quote?inputMint=So11111111111111111111111111111111111111112&outputMint=GkwFnmMDvn3HGMpJpWBg8tgJxr3NxNvg3AXxvXVPbRGJ&amount=100000000&slippageBps=50"
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "Content-Type": "application/json",
+      "x-ratelimit-remaining": "4",
+      "x-ratelimit-current": "1",
+      "x-ratelimit-reset": "1793521971"
+    },
+    "body": {
+      "error": "The token GkwFnmMDvn3HGMpJpWBg8tgJxr3NxNvg3AXxvXVPbRGJ is not tradable",
+      "errorCode": "TOKEN_NOT_TRADABLE"
+    }
+  },
+  "note": "Real answer of 2026-11-01, unchanged."
+}

@@ -1,0 +1,42 @@
+{
+  "request": {
+    "method": "GET",
+    "url": "https://api.jup.ag/swap/v2/build?inputMint=So11111111111111111111111111111111111111112&outputMint=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v&amount=50000000000000&slippageBps=50&dexes=Raydium%2CRaydium+CP%2CRaydium+CLMM%2CWhirlpool%2CMeteora+DLMM&taker=GkwFnmMDvn3HGMpJpWBg8tgJxr3NxNvg3AXxvXVPbRGJ&mode=fast"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "x-ratelimit-remaining": "1",
+      "x-ratelimit-current": "4",
+      "x-ratelimit-reset": "1793521854"
+    },
+    "body": {
+      "inputMint": "So11111111111111111111111111111111111111112",
+      "outputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "inAmount": "50000000000000",
+      "outAmount": "3234971572062",
+      "otherAmountThreshold": "3218796714202",
+      "swapMode": "ExactIn",
+      "slippageBps": 50,
+      "priceImpactPct": "0.3215723411699897956407759748",
+      "routePlan": [
+        {
+          "percent": 100,
+          "bps": 10000,
+          "swapInfo": {
+            "ammKey": "58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2",
+            "label": "Raydium",
+            "inputMint": "So11111111111111111111111111111111111111112",
+            "outputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "inAmount": "50000000000000",
+            "outAmount": "3234971572062"
+          }
+        }
+      ],
+      "tipInstruction": null,
+      "transactionVersion": 0
+    }
+  },
+  "note": "Real answer of 2026-11-01. Transaction-building fields removed to keep the sample short: computeBudgetInstructions, setupInstructions, swapInstruction, cleanupInstruction, otherInstructions, addressesByLookupTableAddress, blockhashWithMetadata"
+}
