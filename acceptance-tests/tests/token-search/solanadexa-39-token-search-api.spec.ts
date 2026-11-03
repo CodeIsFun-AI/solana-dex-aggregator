@@ -231,11 +231,12 @@ test.describe('SOLANADEXA-39 token search API from the outside', () => {
     expect(service.output().split('\n').filter((l) => /\bERROR\b/.test(l))).toEqual([])
   })
 
-  test('Q-039-19 8.1 query rule, 12 Security: a query that is not valid UTF-8 never gives 5xx and no ERROR log line', async ({ request }) => {
-    // The criteria do not say which 4xx or 200 is right (see the report); a 500 INTERNAL_ERROR for client input is never right.
+  test('Q-039-19 8.1 query rule, 12 Security: a query that is not valid UTF-8 gives 400 REQUEST_NOT_VALID and no ERROR log line', async ({ request }) => {
+    // architecture 8.1: parameters the server cannot read give 400 REQUEST_NOT_VALID, logged at DEBUG.
     for (const raw of ['?query=%FF%FE', '?query=%C3', '?query=%E2%82']) {
       const r = await request.get(`${service.baseUrl}/api/v1/tokens${raw}`)
-      expect(r.status(), raw).toBeLessThan(500)
+      expect(r.status(), raw).toBe(400)
+      expect(await r.json(), raw).toEqual({ error: { code: 'REQUEST_NOT_VALID', message: 'Request not valid.' } })
     }
     await new Promise((done) => setTimeout(done, 500))
     expect(service.output().split('\n').filter((l) => /\bERROR\b/.test(l))).toEqual([])
