@@ -640,7 +640,7 @@ test('Q-030-32 a body that is not JSON-RPC does not crash the server and shows n
 
 // ---- Libraries ---------------------------------------------------------------------
 
-test('Q-030-33 the module uses only the JDK HTTP server and Jackson, and no other project module', async () => {
+test('Q-030-33 the module uses only the JDK HTTP server, Jackson, Java-WebSocket (ADR-010, architecture 2.2), and no other project module', async () => {
   const result = server.checkout.gradle(':test-support:fake-rpc:dependencies', '--configuration', 'runtimeClasspath')
   expect(result.code, result.output.slice(-3000)).toBe(0)
   const lines = result.output.split('\n').filter((line) => /^[|+\\ ]*[+\\]--- /.test(line))
@@ -650,8 +650,8 @@ test('Q-030-33 the module uses only the JDK HTTP server and Jackson, and no othe
     expect(library, 'no project module').not.toMatch(/^project /)
     // A BOM is only a list of versions (a platform), not a library on the class path.
     if (/^org\.springframework\.boot:spring-boot-dependencies:|^tools\.jackson:jackson-bom:/.test(library)) continue
-    expect(library, 'only Jackson and the Kotlin standard library').toMatch(
-      /^(tools\.jackson|com\.fasterxml\.jackson|org\.jetbrains\.kotlin:kotlin-stdlib|org\.jetbrains:annotations|org\.jspecify)/,
+    expect(library, 'only Jackson, Java-WebSocket and the Kotlin standard library').toMatch(
+      /^(org\.java-websocket:Java-WebSocket|org\.slf4j:slf4j-api|tools\.jackson|com\.fasterxml\.jackson|org\.jetbrains\.kotlin:kotlin-stdlib|org\.jetbrains:annotations|org\.jspecify)/,
     )
   }
 })

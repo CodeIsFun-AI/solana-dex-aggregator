@@ -62,15 +62,20 @@ export class FakeRpcServer {
   private readonly snapshotDir = mkdtempSync(join(tmpdir(), 'dexagg-qa-snapshot-'))
   private process?: RunningProcess
   url = ''
+  /** WebSocket URL of the stream; set when started with `withStream`. */
+  wsUrl = ''
   private nextId = 1
 
-  async start(snapshot: Snapshot): Promise<void> {
+  async start(snapshot: Snapshot, withStream = false): Promise<void> {
     const snapshotFile = join(this.snapshotDir, 'snapshot.json')
     writeFileSync(snapshotFile, JSON.stringify(snapshot, null, 2))
     const port = await freePort()
+    const wsPort = withStream ? await freePort() : 0
+    const wsArgument = withStream ? ` --ws-port ${wsPort}` : ''
+    if (withStream) this.wsUrl = `ws://127.0.0.1:${wsPort}`
     this.process = new RunningProcess(
       './gradlew',
-      ['--console=plain', ':test-support:fake-rpc:run', `--args=--port ${port} --snapshot ${snapshotFile}`],
+      ['--console=plain', ':test-support:fake-rpc:run', `--args=--port ${port} --snapshot ${snapshotFile}${wsArgument}`],
       this.checkout.dir,
     )
     this.url = `http://127.0.0.1:${port}`

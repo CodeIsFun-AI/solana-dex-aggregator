@@ -1,4 +1,5 @@
-// Fake Solana RPC server for tests (architecture.md 4.4, ADR-008). Uses only the JDK HTTP server and Jackson.
+// Fake Solana RPC server for tests (architecture.md 4.4, ADR-008). Uses the JDK HTTP server and Jackson, and
+// Java-WebSocket for the stream (ADR-010; allowed in this module only, architecture.md 2.2).
 plugins {
     application
 }
@@ -6,6 +7,7 @@ plugins {
 dependencies {
     implementation(platform(libs.spring.boot.bom))
     implementation(libs.jackson.databind)
+    implementation(libs.java.websocket)
 }
 
 application {

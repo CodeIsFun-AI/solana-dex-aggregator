@@ -15,6 +15,18 @@ class MainArgumentsTest {
     }
 
     @Test
+    fun `reads --ws-port, which is a free port when not given`() {
+        val withWs = parseArguments(arrayOf("--port", "8899", "--snapshot", "a.json", "--ws-port", "8900"))
+        assertEquals(8900, withWs.wsPort)
+        assertEquals(0, parseArguments(arrayOf("--port", "8899", "--snapshot", "a.json")).wsPort)
+        for (bad in listOf("abc", "70000", "-1")) {
+            assertFailsWith<IllegalArgumentException>(
+                bad,
+            ) { parseArguments(arrayOf("--port", "8899", "--snapshot", "a.json", "--ws-port", bad)) }
+        }
+    }
+
+    @Test
     fun `refuses missing, unknown, and bad arguments`() {
         val bad =
             listOf(

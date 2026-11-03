@@ -138,7 +138,7 @@ internal class JsonRpcMethods(
             set("value", value)
         }
 
-    private fun keyedAccount(
+    internal fun keyedAccount(
         account: FakeAccount,
         options: AccountOptions,
     ): JsonNode =
@@ -170,12 +170,12 @@ internal class JsonRpcMethods(
         }
     }
 
-    private class DataSlice(
+    internal class DataSlice(
         val offset: Int,
         val length: Int,
     )
 
-    private class AccountOptions(
+    internal class AccountOptions(
         val dataSlice: DataSlice?,
     ) {
         companion object {
@@ -197,11 +197,11 @@ internal class JsonRpcMethods(
         }
     }
 
-    private fun interface AccountFilter {
+    internal fun interface AccountFilter {
         fun matches(account: FakeAccount): Boolean
     }
 
-    private fun filters(node: JsonNode?): List<AccountFilter> {
+    internal fun filters(node: JsonNode?): List<AccountFilter> {
         if (node == null || node.isNull) return emptyList()
         if (!node.isArray) throw invalidParams("Invalid param: filters must be a list")
         return node.values().map(::filter)
