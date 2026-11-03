@@ -35,6 +35,34 @@ data class RegistryPool(
     fun toStored(): StoredPool = StoredPool(address, dex, mintA, mintB, vaultA, vaultB, amountA, amountB, amountsReadAt, indexed)
 }
 
+/** Receives one pool in compact form (see [PoolRegistry.forEachCompact]). `id` is the record number; amounts are unsigned 64-bit values. */
+internal fun interface CompactPoolConsumer {
+    @Suppress("LongParameterList")
+    fun accept(
+        id: Int,
+        tokenA: Int,
+        tokenB: Int,
+        amountA: Long,
+        hasAmountA: Boolean,
+        amountB: Long,
+        hasAmountB: Boolean,
+        spotPrice: PriceFraction?,
+        indexed: Boolean,
+    )
+}
+
+/** Mints and pool addresses of the numbers in a compact scan. */
+internal interface TokenView {
+    val tokenCount: Int
+
+    fun mint(token: Int): Pubkey
+
+    fun poolAddress(id: Int): Pubkey
+
+    /** The token number of [mint], or -1 when no pool has this mint. */
+    fun tokenNumber(mint: Pubkey): Int
+}
+
 /**
  * Every known pool of the five DEXes (architecture.md 7.2). The memory is compact: each mint is kept once in a token
  * table and a pool holds the number of it; addresses are 32 bytes; a pool is one fixed record in a byte chunk, so
@@ -137,6 +165,48 @@ class PoolRegistry {
             }
         }
     }
+
+    /**
+     * Gives every pool to [consumer] in a compact form, with no object made for the pool (the price book scans
+     * 1.5 million pools with it). Token numbers are valid only inside [withTokens]. The consumer must not call a
+     * changing method of the registry.
+     */
+    internal fun forEachCompact(consumer: CompactPoolConsumer) {
+        lock.read {
+            val hasSpot = spotPrices.isNotEmpty()
+            for (id in 0 until records.count) {
+                if (!hasFlag(id, FLAG_LIVE)) continue
+                val flags = records.getByte(id, FLAGS).toInt()
+                consumer.accept(
+                    id,
+                    records.getInt(id, MINT_A),
+                    records.getInt(id, MINT_B),
+                    if (flags and FLAG_AMOUNT_A != 0) records.getLong(id, AMOUNT_A) else NO_AMOUNT_BITS,
+                    flags and FLAG_AMOUNT_A != 0,
+                    if (flags and FLAG_AMOUNT_B != 0) records.getLong(id, AMOUNT_B) else NO_AMOUNT_BITS,
+                    flags and FLAG_AMOUNT_B != 0,
+                    if (hasSpot) spotPrices[id] else null,
+                    flags and FLAG_INDEXED != 0,
+                )
+            }
+        }
+    }
+
+    /** Runs [block] under the read lock, with the mint and the pool address of numbers that [forEachCompact] gave. */
+    internal fun <T> withTokens(block: (TokenView) -> T): T =
+        lock.read {
+            block(
+                object : TokenView {
+                    override val tokenCount: Int get() = tokenKeys.count
+
+                    override fun mint(token: Int): Pubkey = Pubkey.fromBytes(tokenKeys.getBytes(token, 0, Pubkey.LENGTH))
+
+                    override fun tokenNumber(mint: Pubkey): Int = findToken(RecordStore.Key.of(mint.toBytes()))
+
+                    override fun poolAddress(id: Int): Pubkey = Pubkey.fromBytes(records.getBytes(id, ADDRESS, Pubkey.LENGTH))
+                },
+            )
+        }
 
     /** Removes the pool. Returns false when the address is not in the registry. */
     fun remove(address: Pubkey): Boolean =
@@ -476,6 +546,7 @@ class PoolRegistry {
         const val FLAG_AMOUNT_B = 8
         const val FLAG_READ_AT = 16
 
+        const val NO_AMOUNT_BITS = 0L
         const val MAX_GENERATION = 250
         const val MAX_DEXES = 127
         const val INITIAL_TABLE_SIZE = 1024
