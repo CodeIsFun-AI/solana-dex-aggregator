@@ -45,6 +45,7 @@ class RpcConfiguration {
                             url = URI.create(provider.url),
                             requestTimeout = rpcProperties.requestTimeout,
                             observer = rpcStatisticsCollector,
+                            scanTimeout = rpcProperties.scanTimeout,
                         ),
                     maxAccounts = provider.maxAccounts,
                 )
