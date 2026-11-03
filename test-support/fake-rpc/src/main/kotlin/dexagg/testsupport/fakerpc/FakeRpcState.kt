@@ -23,15 +23,31 @@ internal class FakeRpcState(
         snapshot.accounts.forEach(::putAccount)
     }
 
+    /** Called after every put account and every slot change; the stream sets them. */
+    @Volatile
+    var accountListener: ((FakeAccount) -> Unit)? = null
+
+    @Volatile
+    var slotListener: ((Long) -> Unit)? = null
+
     var slot: Long
         get() = currentSlot.get()
         set(value) {
             require(value >= 0) { "Slot must be 0 or more." }
             currentSlot.set(value)
+            slotListener?.invoke(value)
         }
+
+    /** Adds 1 to the slot (a slot tick) and returns the new slot. */
+    fun advanceSlot(): Long {
+        val value = currentSlot.incrementAndGet()
+        slotListener?.invoke(value)
+        return value
+    }
 
     fun putAccount(account: FakeAccount) {
         accountsByPubkey[account.pubkey] = account
+        accountListener?.invoke(account)
     }
 
     fun removeAccount(pubkey: String): Boolean = accountsByPubkey.remove(pubkey) != null

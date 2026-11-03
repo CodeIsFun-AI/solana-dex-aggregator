@@ -10,6 +10,7 @@ import tools.jackson.databind.JsonNode
  */
 internal class AdminHandler(
     private val state: FakeRpcState,
+    private val stream: StreamHub,
 ) {
     fun handle(exchange: HttpExchange) {
         val path = exchange.requestURI.path
@@ -39,6 +40,30 @@ internal class AdminHandler(
                         HttpReplies.sendEmpty(exchange, 204)
                     } else {
                         HttpReplies.sendError(exchange, 404, "No account ${path.removePrefix(ACCOUNT_PREFIX)}")
+                    }
+                }
+
+                path == "/admin/stream-mode" -> {
+                    onlyMethod(exchange, "POST") { setStreamMode(readBody(exchange)) }
+                }
+
+                path == "/admin/slot-ticks" -> {
+                    onlyMethod(exchange, "POST") { setSlotTicks(readBody(exchange)) }
+                }
+
+                path == "/admin/stream" -> {
+                    if (method == "GET") {
+                        val status = stream.status()
+                        HttpReplies.sendJson(
+                            exchange,
+                            200,
+                            mapOf(
+                                "connections" to status.connections,
+                                "subscriptions" to status.subscriptions,
+                            ),
+                        )
+                    } else {
+                        methodNotAllowed(exchange, "GET")
                     }
                 }
 
@@ -104,6 +129,32 @@ internal class AdminHandler(
             FakeRpcMode.entries.firstOrNull { it.name == text }
                 ?: throw IllegalArgumentException("Body must be {\"mode\": one of ${FakeRpcMode.entries.joinToString()}}.")
         state.mode = mode
+    }
+
+    private fun setStreamMode(body: JsonNode) {
+        val text =
+            body
+                .takeIf { it.isObject }
+                ?.get("mode")
+                ?.takeIf { it.isString }
+                ?.stringValue()
+        val mode =
+            StreamMode.entries.firstOrNull { it.name == text }
+                ?: throw IllegalArgumentException("Body must be {\"mode\": one of ${StreamMode.entries.joinToString()}}.")
+        stream.setStreamMode(mode)
+    }
+
+    private fun setSlotTicks(body: JsonNode) {
+        val message = "Body must be {\"intervalMs\": a whole number of milliseconds, more than 0, or null}."
+        require(body.isObject && body.has("intervalMs")) { message }
+        val node = body.get("intervalMs")
+        val interval =
+            when {
+                node.isNull -> null
+                node.isIntegralNumber && node.canConvertToLong() && node.longValue() > 0 -> node.longValue()
+                else -> throw IllegalArgumentException(message)
+            }
+        stream.setSlotTicks(interval)
     }
 
     private fun setRefusals(body: JsonNode) {

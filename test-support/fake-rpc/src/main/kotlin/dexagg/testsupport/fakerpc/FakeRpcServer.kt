@@ -21,6 +21,7 @@ class FakeRpcServer private constructor(
     private val httpServer: HttpServer,
     private val executor: ExecutorService,
     private val state: FakeRpcState,
+    private val stream: StreamHub,
 ) : AutoCloseable {
     private val stopped = AtomicBoolean(false)
     private val hangRelease = CountDownLatch(1)
@@ -30,6 +31,31 @@ class FakeRpcServer private constructor(
 
     /** The port the server listens on. */
     val port: Int get() = httpServer.address.port
+
+    /** The address of the WebSocket stream, for example `ws://127.0.0.1:43124/`. */
+    val wsUrl: URI = URI.create("ws://127.0.0.1:${stream.boundPort}/")
+
+    /** The port of the WebSocket stream. */
+    val wsPort: Int get() = stream.boundPort
+
+    /** How the stream behaves. `UP` at start. Apart from [mode]. */
+    var streamMode: StreamMode
+        get() = stream.streamMode
+        set(value) {
+            stream.setStreamMode(value)
+        }
+
+    /** The slot tick interval in milliseconds, or `null` when the ticks are off (at start). */
+    val slotTickMs: Long? get() = stream.slotTickMs
+
+    /** Adds 1 to the slot every [intervalMs] milliseconds; `null` turns the ticks off. */
+    fun setSlotTicks(intervalMs: Long?) = stream.setSlotTicks(intervalMs)
+
+    /** The number of open stream connections. */
+    fun streamConnectionCount(): Int = stream.status().connections
+
+    /** The number of stream subscriptions of one [method]: `programSubscribe` or `slotSubscribe`. */
+    fun streamSubscriptionCount(method: String): Int = stream.status().subscriptions[method] ?: 0
 
     /** How the server answers JSON-RPC calls. `UP` at start. */
     var mode: FakeRpcMode
@@ -84,6 +110,7 @@ class FakeRpcServer private constructor(
     fun stop() {
         if (!stopped.compareAndSet(false, true)) return
         hangRelease.countDown()
+        stream.shutdown()
         httpServer.stop(0)
         executor.shutdownNow()
     }
@@ -91,7 +118,7 @@ class FakeRpcServer private constructor(
     override fun close() = stop()
 
     private val rpcHandler = JsonRpcHandler(state) { exchange -> hang(exchange) }
-    private val adminHandler = AdminHandler(state)
+    private val adminHandler = AdminHandler(state, stream)
 
     private fun handle(exchange: HttpExchange) {
         try {
@@ -121,16 +148,25 @@ class FakeRpcServer private constructor(
 
         /**
          * Starts a fake server on 127.0.0.1 with the [snapshot]. Port 0 (the default) takes a free port; read it
-         * from [url] or [port].
+         * from [url] or [port]. The WebSocket stream starts on [wsPort] (0: a free port); read it from [wsUrl].
          */
         fun start(
             snapshot: Snapshot = Snapshot.EMPTY,
             port: Int = 0,
+            wsPort: Int = 0,
         ): FakeRpcServer {
-            val httpServer = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 0)
+            val state = FakeRpcState(snapshot)
+            val stream = StreamHub.start(state, wsPort)
+            val httpServer =
+                try {
+                    HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 0)
+                } catch (e: Exception) {
+                    stream.shutdown()
+                    throw e
+                }
             val executor = Executors.newVirtualThreadPerTaskExecutor()
             httpServer.executor = executor
-            val server = FakeRpcServer(httpServer, executor, FakeRpcState(snapshot))
+            val server = FakeRpcServer(httpServer, executor, state, stream)
             httpServer.createContext("/") { exchange -> server.handle(exchange) }
             httpServer.start()
             return server
