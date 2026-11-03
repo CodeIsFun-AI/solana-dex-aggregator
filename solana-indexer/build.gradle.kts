@@ -11,4 +11,11 @@ dependencies {
     api(project(":solana-dex"))
     implementation(platform(libs.spring.boot.bom))
     implementation(libs.slf4j.api)
+
+    testImplementation(project(":test-support:fake-rpc"))
+}
+
+// SOLANADEXA-65: the memory test puts 1.5 million pools in the registry and measures the heap.
+tasks.withType<Test>().configureEach {
+    maxHeapSize = "1g"
 }
