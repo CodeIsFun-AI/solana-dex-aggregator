@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TokenPicker } from './TokenPicker'
@@ -102,5 +102,55 @@ describe('TokenPicker (architecture.md 9.2)', () => {
     await userEvent.click(await screen.findByRole('button', { name: MINT_C }))
 
     expect(screen.getByTestId('picked-token').textContent).toBe(`Picked: ${MINT_C}`)
+  })
+
+  it('R1-1: an answer of an older search does not replace the answer of the latest search', async () => {
+    const waiting: Array<(r: Response) => void> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>((resolve) => waiting.push(resolve))),
+    )
+    const answer = (symbol: string, mint: string) =>
+      new Response(JSON.stringify({ tokens: [{ mint, symbol, decimals: 6 }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    render(<TokenPicker label="Input token" onPick={vi.fn()} />)
+    const input = screen.getByLabelText('Input token')
+
+    await userEvent.type(input, 'USD{Enter}')
+    await userEvent.clear(input)
+    await userEvent.type(input, 'SOL{Enter}')
+    expect(waiting).toHaveLength(2)
+
+    await act(async () => waiting[1](answer('SOL', MINT_C)))
+    expect(await screen.findByText(`SOL ${MINT_C}`)).toBeInTheDocument()
+    await act(async () => waiting[0](answer('USDC', MINT_A)))
+
+    expect(screen.getAllByRole('listitem').map((i) => i.textContent)).toEqual([`SOL ${MINT_C}`])
+  })
+
+  it('R1-1: a late answer does not open the list again after a pick', async () => {
+    const waiting: Array<(r: Response) => void> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>((resolve) => waiting.push(resolve))),
+    )
+    const answer = (symbol: string, mint: string) =>
+      new Response(JSON.stringify({ tokens: [{ mint, symbol, decimals: 6 }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    render(<TokenPicker label="Input token" onPick={vi.fn()} />)
+    const input = screen.getByLabelText('Input token')
+
+    await userEvent.type(input, 'SOL{Enter}')
+    await act(async () => waiting[0](answer('SOL', MINT_C)))
+    await userEvent.type(input, 'X{Enter}')
+    await userEvent.click(await screen.findByRole('button', { name: `SOL ${MINT_C}` }))
+    await act(async () => waiting[1](answer('SOLX', MINT_A)))
+
+    expect(screen.queryByRole('listitem')).not.toBeInTheDocument()
+    expect(screen.getByTestId('picked-token').textContent).toBe(`Picked: SOL ${MINT_C}`)
   })
 })

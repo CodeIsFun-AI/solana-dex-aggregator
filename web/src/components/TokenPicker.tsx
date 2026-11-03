@@ -1,5 +1,5 @@
 // The token picker (architecture.md 9.2, F-03).
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { ApiError } from '../api/client'
 import { searchTokens, type Token } from '../api/tokens'
 
@@ -24,19 +24,26 @@ export function TokenPicker({ label, onPick }: TokenPickerProps) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [picked, setPicked] = useState<Token | null>(null)
 
+  // Number of the latest search or pick. An older answer is ignored.
+  const latest = useRef(0)
+
   async function search(event: FormEvent) {
     event.preventDefault()
+    const mine = ++latest.current
     try {
       const tokens = await searchTokens(text)
+      if (mine !== latest.current) return
       setResults(tokens)
       setErrorMessage(null)
     } catch (error) {
+      if (mine !== latest.current) return
       setResults(null)
       setErrorMessage(error instanceof ApiError ? error.message : null)
     }
   }
 
   function pick(token: Token) {
+    latest.current++
     setPicked(token)
     setResults(null)
     setErrorMessage(null)
