@@ -206,7 +206,7 @@ class MeteoraDlmmAdapter(
 
     /**
      * The price of the active bin: `(1 + binStep / 10,000) ^ activeId`, as a `BigDecimal` with 30 digits, turned into a
-     * fraction. `null` if the account is not a pair or the pair is not enabled. For USD prices only, never for swap math.
+     * fraction. `null` if the account is not a pair, the pair is not enabled, or the active id is outside the program's bin range. For USD prices only, never for swap math.
      */
     override fun spotPrice(
         static: PoolStatic,
@@ -215,6 +215,7 @@ class MeteoraDlmmAdapter(
     ): PriceFraction? {
         val pair = DlmmDecoder.pair(poolAccount, programId) ?: return null
         if (pair.status != PAIR_ENABLED) return null
+        if (pair.activeId < -MAX_BIN_ID_MAGNITUDE || pair.activeId > MAX_BIN_ID_MAGNITUDE) return null
         val base = BigDecimal.ONE + BigDecimal(pair.binStep).divide(BigDecimal(BASIS_POINT_MAX), PRICE_DIGITS)
         val power = base.pow(Math.abs(pair.activeId), PRICE_DIGITS)
         val price = if (pair.activeId < 0) BigDecimal.ONE.divide(power, PRICE_DIGITS) else power
@@ -236,6 +237,9 @@ class MeteoraDlmmAdapter(
         private const val ACTIVATION_BY_SLOT = 0
         private const val ACTIVATION_BY_TIME = 1
         private const val BASIS_POINT_MAX = 10_000L
+
+        /** The largest bin id the DLMM program allows (SDK 1.7.5); a bigger one is bad data and gives no price. */
+        private const val MAX_BIN_ID_MAGNITUDE = 443_636
         private val PRICE_DIGITS = MathContext(30)
 
         /** The Meteora DLMM program address. */

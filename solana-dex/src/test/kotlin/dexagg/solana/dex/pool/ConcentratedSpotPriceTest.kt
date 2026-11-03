@@ -149,6 +149,23 @@ class ConcentratedSpotPriceTest {
     }
 
     @Test
+    fun `F-11 AC 7 a DLMM active id outside the program range gives null and never throws`() {
+        val (address, data) = fixture("meteora-dlmm-sol-usdc-bs10-pair")
+        val static = assertNotNull(dlmm.decodePool(address, SolanaAccount(dlmm.programId, data)))
+
+        fun price(activeId: Int): PriceFraction? {
+            val copy = data.copyOf()
+            for (i in 0 until 4) copy[DlmmLayout.PAIR_ACTIVE_ID + i] = (activeId shr (8 * i)).toByte()
+            return dlmm.spotPrice(static, SolanaAccount(dlmm.programId, copy), noVaults)
+        }
+        for (id in listOf(Int.MIN_VALUE, Int.MAX_VALUE, 900_000_000, -900_000_000, 443_637, -443_637)) {
+            assertNull(price(id), "active id $id")
+        }
+        assertNotNull(price(443_636))
+        assertNotNull(price(-443_636))
+    }
+
+    @Test
     fun `F-11 AC 7 cut data or a wrong owner gives null and never throws`() {
         val (clmmAddress, clmmData) = fixture("raydium-clmm-sol-usdc-ts1-pool")
         val clmmStatic = assertNotNull(clmm.decodePool(clmmAddress, SolanaAccount(clmm.programId, clmmData)))
