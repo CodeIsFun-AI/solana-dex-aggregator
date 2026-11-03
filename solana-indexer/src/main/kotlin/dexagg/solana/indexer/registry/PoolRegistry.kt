@@ -187,7 +187,7 @@ class PoolRegistry {
         lock.write {
             generation = generation % MAX_GENERATION + 1
             for (id in 0 until records.count) {
-                if (hasFlag(id, FLAG_LIVE) && records.getByte(id, MARK).toInt() == generation) records.putByte(id, MARK, 0)
+                if (hasFlag(id, FLAG_LIVE) && (records.getByte(id, MARK).toInt() and 0xFF) == generation) records.putByte(id, MARK, 0)
             }
         }
     }
@@ -200,7 +200,7 @@ class PoolRegistry {
             for (id in 0 until records.count) {
                 if (hasFlag(id, FLAG_LIVE) &&
                     records.getByte(id, DEX).toInt() == dexId &&
-                    records.getByte(id, MARK).toInt() == generation
+                    (records.getByte(id, MARK).toInt() and 0xFF) == generation
                 ) {
                     records.putByte(id, MARK, 0)
                 }
@@ -213,7 +213,7 @@ class PoolRegistry {
         lock.write {
             val removed = ArrayList<Pubkey>()
             for (id in 0 until records.count) {
-                if (hasFlag(id, FLAG_LIVE) && records.getByte(id, MARK).toInt() != generation) {
+                if (hasFlag(id, FLAG_LIVE) && (records.getByte(id, MARK).toInt() and 0xFF) != generation) {
                     removed.add(Pubkey.fromBytes(records.getBytes(id, ADDRESS, Pubkey.LENGTH)))
                     delete(id)
                 }

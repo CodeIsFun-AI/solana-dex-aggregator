@@ -37,6 +37,18 @@ class PoolRegistryTest {
     ) = PoolKeys(key(n), dex, key(mintA), key(mintB), key(3_000_000 + n), key(4_000_000 + n))
 
     @Test
+    fun `a pool seen in every round is never removed over many rounds`() {
+        val registry = PoolRegistry()
+        val keys = pool(1)
+        repeat(600) { round ->
+            registry.startRound()
+            registry.add(keys)
+            assertTrue(registry.removeUnseen().isEmpty(), "removed in round ${round + 1}")
+        }
+        assertTrue(registry.contains(keys.address))
+    }
+
+    @Test
     fun `add gives the pool back by address with all its keys`() {
         val registry = PoolRegistry()
         val keys = pool(1)
