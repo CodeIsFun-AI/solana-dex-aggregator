@@ -9,6 +9,7 @@ import dexagg.solana.dex.pool.PoolKeys
 import dexagg.solana.dex.pool.PoolStatic
 import dexagg.solana.dex.pool.PriceFraction
 import dexagg.solana.dex.pool.SolanaAccount
+import dexagg.solana.dex.pool.SolanaPool
 import java.math.BigInteger
 
 /** The fixed data of a DLMM pair: the common keys (token X is mint A, reserve X is vault A) and the bin step. */
@@ -26,8 +27,8 @@ data class MeteoraDlmmStatic(
  * [nextBinArrays] is how many bin arrays with liquidity [liveAccounts] names in each direction after the active one
  * (default 3).
  *
- * This part decodes the accounts and names the live accounts. The swap math and [buildPool] come with
- * SOLANADEXA-54; until then [buildPool] gives a failure and [spotPrice] gives `null`.
+ * This part decodes the accounts, names the live accounts, and builds the pool with the swap math
+ * ([MeteoraDlmmMath]). [spotPrice] comes with a later task and gives `null` until then.
  * Every function gives `null` or a failure for broken data; none of them throws for bad chain data.
  */
 class MeteoraDlmmAdapter(
@@ -77,13 +78,112 @@ class MeteoraDlmmAdapter(
         return fixed + indexes.map { DlmmBinArrays.binArrayAddress(static.address, it, programId) }
     }
 
-    /** Not built yet (SOLANADEXA-54). */
+    /**
+     * Builds the pool. These are build failures: the account is not an `LbPair`; `status` is not 0; `activation_type`
+     * is not 0 (slot) or 1 (seconds); the context has no slot for a slot type; the activation point is not reached
+     * (architecture.md 6.5); the bin step is 0; the active bin is outside the bin arrays that the bitmaps cover. The
+     * volatility values are updated for the chain time of the context, as the program does at the start of a swap.
+     */
     override fun buildPool(
         static: PoolStatic,
         poolAccount: SolanaAccount,
         accounts: Map<Pubkey, SolanaAccount?>,
         context: BuildContext,
-    ): BuildResult = BuildResult.Failed("The Meteora DLMM swap math is not built yet (SOLANADEXA-54).")
+    ): BuildResult {
+        val pair =
+            DlmmDecoder.pair(poolAccount, programId)
+                ?: return BuildResult.Failed("The pool account is not a Meteora DLMM pair account.")
+        if (pair.status != PAIR_ENABLED) return BuildResult.Failed("The pair is disabled (status ${pair.status}).")
+        val now =
+            when (pair.activationType) {
+                ACTIVATION_BY_SLOT -> {
+                    context.slot
+                        ?: return BuildResult.Failed("The slot is not known, so the activation point cannot be checked.")
+                }
+
+                ACTIVATION_BY_TIME -> {
+                    context.chainTime.epochSecond
+                }
+
+                else -> {
+                    return BuildResult.Failed("The activation type ${pair.activationType} is not known.")
+                }
+            }
+        if (pair.activationPoint > BigInteger.valueOf(now)) {
+            return BuildResult.Failed("Trading in the pair starts at point ${pair.activationPoint} and has not started (now $now).")
+        }
+        if (pair.binStep == 0) return BuildResult.Failed("The bin step of the pair is 0.")
+        val active = DlmmBinArrays.indexOfBin(pair.activeId)
+        if (active < DlmmBinArrays.MIN_INDEX || active > DlmmBinArrays.MAX_INDEX) {
+            return BuildResult.Failed("The active bin ${pair.activeId} is outside the bin arrays that the bitmaps cover.")
+        }
+        val s = pair.staticParameters
+        val v = pair.variableParameters
+        // The update of the program at the start of a swap (`LbPair::update_references`).
+        var indexReference = v.indexReference
+        var volatilityReference = v.volatilityReference
+        val elapsed = context.chainTime.epochSecond - v.lastUpdateTimestamp
+        if (elapsed >= s.filterPeriod) {
+            indexReference = pair.activeId
+            volatilityReference = if (elapsed < s.decayPeriod) v.volatilityAccumulator * s.reductionFactor / BASIS_POINT_MAX else 0
+        }
+        val math =
+            MeteoraDlmmMath(
+                s,
+                volatilityReference,
+                indexReference,
+                pair.activeId,
+                pair.binStep,
+                pair.binArrayBitmap,
+                extensionState(static.address, accounts),
+                binArrays(static.address, accounts),
+            )
+        return BuildResult.Built(
+            SolanaPool(
+                static.address,
+                dexName,
+                static.mintA,
+                static.mintB,
+                context.mintDataA,
+                context.mintDataB,
+                context.dataTime,
+                context.epoch,
+                math,
+            ),
+        )
+    }
+
+    private fun extensionState(
+        pairAddress: Pubkey,
+        accounts: Map<Pubkey, SolanaAccount?>,
+    ): DlmmExtensionState {
+        val address = DlmmBinArrays.bitmapExtensionAddress(pairAddress, programId)
+        if (!accounts.containsKey(address)) return DlmmExtensionState.Unknown
+        val account = accounts[address] ?: return DlmmExtensionState.Absent
+        val extension = DlmmDecoder.bitmapExtension(account, programId)
+        return if (extension != null &&
+            extension.lbPair == pairAddress
+        ) {
+            DlmmExtensionState.Present(extension)
+        } else {
+            DlmmExtensionState.Unknown
+        }
+    }
+
+    /** The valid bin arrays of this pair among [accounts], by index. An account at a wrong address is left out. */
+    private fun binArrays(
+        pairAddress: Pubkey,
+        accounts: Map<Pubkey, SolanaAccount?>,
+    ): Map<Long, DlmmBinArray> {
+        val arrays = mutableMapOf<Long, DlmmBinArray>()
+        for ((address, account) in accounts) {
+            val array = account?.let { DlmmDecoder.binArray(it, programId) } ?: continue
+            if (array.lbPair != pairAddress) continue
+            if (array.index < DlmmBinArrays.MIN_INDEX || array.index > DlmmBinArrays.MAX_INDEX) continue
+            if (DlmmBinArrays.binArrayAddress(pairAddress, array.index, programId) == address) arrays[array.index] = array
+        }
+        return arrays
+    }
 
     override fun decodeKeys(
         address: Pubkey,
@@ -112,6 +212,11 @@ class MeteoraDlmmAdapter(
     companion object {
         /** How many bin arrays with liquidity are read in each direction after the active one (architecture.md 6.5). */
         const val DEFAULT_NEXT_BIN_ARRAYS = 3
+
+        private const val PAIR_ENABLED = 0
+        private const val ACTIVATION_BY_SLOT = 0
+        private const val ACTIVATION_BY_TIME = 1
+        private const val BASIS_POINT_MAX = 10_000L
 
         /** The Meteora DLMM program address. */
         val PROGRAM_ID: Pubkey = Pubkey.fromBase58("LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo")

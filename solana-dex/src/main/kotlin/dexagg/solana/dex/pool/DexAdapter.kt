@@ -27,6 +27,8 @@ data class BuildContext(
     val dataTime: Instant,
     val mintDataA: MintData,
     val mintDataB: MintData,
+    /** The slot of the Clock sysvar of the same call. `null` only when a caller has no slot (tests); see 6.4. */
+    val slot: Long? = null,
 )
 
 /** The result of [DexAdapter.buildPool]. */
