@@ -1,0 +1,9 @@
+{
+  "name": "meteora-dlmm-test-vectors",
+  "private": true,
+  "type": "module",
+  "description": "Makes vectors.csv for the Meteora DLMM swap tests with the official DLMM SDK.",
+  "dependencies": {
+    "@meteora-ag/dlmm": "1.7.5"
+  }
+}
