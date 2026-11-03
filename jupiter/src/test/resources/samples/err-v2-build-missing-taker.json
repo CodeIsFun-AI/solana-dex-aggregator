@@ -1,0 +1,33 @@
+{
+  "request": {
+    "method": "GET",
+    "url": "https://api.jup.ag/swap/v2/build?inputMint=So11111111111111111111111111111111111111112&outputMint=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v&amount=100000000&slippageBps=50&dexes=Raydium%2CRaydium+CP%2CRaydium+CLMM%2CWhirlpool%2CMeteora+DLMM&mode=fast"
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "Content-Type": "application/json",
+      "x-ratelimit-remaining": "1",
+      "x-ratelimit-current": "4",
+      "x-ratelimit-reset": "1793522003"
+    },
+    "body": {
+      "success": false,
+      "error": {
+        "issues": [
+          {
+            "code": "invalid_type",
+            "expected": "string",
+            "received": "undefined",
+            "path": [
+              "taker"
+            ],
+            "message": "Required"
+          }
+        ],
+        "name": "ZodError"
+      }
+    }
+  },
+  "note": "Real answer of 2026-11-01, unchanged."
+}

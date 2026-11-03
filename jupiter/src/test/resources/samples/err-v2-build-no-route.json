@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "GET",
+    "url": "https://api.jup.ag/swap/v2/build?inputMint=EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm&outputMint=jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL&amount=10000000&dexes=Raydium+CP&taker=GkwFnmMDvn3HGMpJpWBg8tgJxr3NxNvg3AXxvXVPbRGJ&mode=fast"
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "Content-Type": "application/json",
+      "x-ratelimit-remaining": "1",
+      "x-ratelimit-current": "4",
+      "x-ratelimit-reset": "1793522009"
+    },
+    "body": {
+      "error": "No routes found"
+    }
+  },
+  "note": "Real answer of 2026-11-01, unchanged."
+}

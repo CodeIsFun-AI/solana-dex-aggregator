@@ -18,6 +18,7 @@ include(
     "solana-rpc",
     "solana-dex",
     "solana-indexer",
+    "jupiter",
     "app",
     "test-support:fake-rpc",
 )

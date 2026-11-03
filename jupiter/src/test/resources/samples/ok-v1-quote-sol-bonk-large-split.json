@@ -1,0 +1,111 @@
+{
+  "request": {
+    "method": "GET",
+    "url": "https://api.jup.ag/swap/v1/quote?inputMint=So11111111111111111111111111111111111111112&outputMint=DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263&amount=20000000000000&slippageBps=50&dexes=Raydium%2CRaydium+CP%2CRaydium+CLMM%2CWhirlpool%2CMeteora+DLMM"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "x-ratelimit-remaining": "1",
+      "x-ratelimit-current": "4",
+      "x-ratelimit-reset": "1793521900"
+    },
+    "body": {
+      "inputMint": "So11111111111111111111111111111111111111112",
+      "inAmount": "20000000000000",
+      "outputMint": "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+      "outAmount": "7049245844940861",
+      "otherAmountThreshold": "7013999615716157",
+      "swapMode": "ExactIn",
+      "slippageBps": 50,
+      "platformFee": null,
+      "priceImpactPct": "0.8908960910926986610719183454",
+      "routePlan": [
+        {
+          "swapInfo": {
+            "ammKey": "HVNwzt7Pxfu76KHCMQPTLuTCLTm6WnQ1esLv4eizseSv",
+            "label": "Raydium",
+            "inputMint": "So11111111111111111111111111111111111111112",
+            "outputMint": "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+            "inAmount": "7200000000000",
+            "outAmount": "281681040973139",
+            "updateContextSlot": "464024545"
+          },
+          "percent": 36,
+          "bps": null
+        },
+        {
+          "swapInfo": {
+            "ammKey": "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE",
+            "label": "Whirlpool",
+            "inputMint": "So11111111111111111111111111111111111111112",
+            "outputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "inAmount": "10000000000000",
+            "outAmount": "947612241284",
+            "updateContextSlot": "464025682"
+          },
+          "percent": 50,
+          "bps": null
+        },
+        {
+          "swapInfo": {
+            "ammKey": "5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6",
+            "label": "Meteora DLMM",
+            "inputMint": "So11111111111111111111111111111111111111112",
+            "outputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "inAmount": "2800000000000",
+            "outAmount": "265796103458",
+            "updateContextSlot": "464025642"
+          },
+          "percent": 14,
+          "bps": null
+        },
+        {
+          "swapInfo": {
+            "ammKey": "31p1hptjhFo6ZD8oBqkfutNXQKGGPyi7YcEAfsyKW777",
+            "label": "Meteora DLMM",
+            "inputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "outputMint": "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+            "inAmount": "265796103458",
+            "outAmount": "6374160347575182",
+            "updateContextSlot": "464017976"
+          },
+          "percent": 22,
+          "bps": null
+        },
+        {
+          "swapInfo": {
+            "ammKey": "G7mw1d83ismcQJKkzt62Ug4noXCjVhu3eV7U5EMgge6Z",
+            "label": "Raydium",
+            "inputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "outputMint": "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+            "inAmount": "947612241284",
+            "outAmount": "393404456392540",
+            "updateContextSlot": "464023962"
+          },
+          "percent": 78,
+          "bps": null
+        }
+      ],
+      "contextSlot": 464025696,
+      "timeTaken": 0.102263416,
+      "swapUsdValue": "1908672.2184163920000",
+      "mostReliableAmmsQuoteReport": {
+        "info": {
+          "8B8KYcFPMjZyDtJ1BENsqhW3fEmMrB4ekoEQJiM6z3SC": "Amm is excluded from request's dexes_selection.",
+          "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE": "1879295249314",
+          "BZtgQEyS6eXUXicYPHecYQ7PybqodXQMvkjUbP4R8mUU": "452257866288"
+        }
+      },
+      "longtailMarketQuoteReport": null,
+      "useIncurredSlippageForQuoting": null,
+      "useRewards": null,
+      "otherRoutePlans": null,
+      "loadedLongtailToken": false,
+      "instructionVersion": null,
+      "transactionVersion": 0
+    }
+  },
+  "note": "Real answer of 2026-11-01, unchanged."
+}

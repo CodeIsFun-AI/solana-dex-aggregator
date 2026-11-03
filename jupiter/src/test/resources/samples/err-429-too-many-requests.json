@@ -1,0 +1,20 @@
+{
+  "request": {
+    "method": "GET",
+    "url": "https://api.jup.ag/swap/v1/quote?inputMint=So11111111111111111111111111111111111111112&outputMint=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v&amount=1000000000&slippageBps=50&dexes=Raydium%2CRaydium+CP%2CRaydium+CLMM%2CWhirlpool%2CMeteora+DLMM"
+  },
+  "response": {
+    "status": 429,
+    "headers": {
+      "Content-Type": "application/json",
+      "x-ratelimit-remaining": "0",
+      "x-ratelimit-current": "5",
+      "x-ratelimit-reset": "1793522047"
+    },
+    "body": {
+      "code": 429,
+      "message": "[API Gateway] Too many requests"
+    }
+  },
+  "note": "Real answer of 2026-11-01, unchanged."
+}

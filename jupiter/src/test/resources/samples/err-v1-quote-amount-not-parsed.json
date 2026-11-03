@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "GET",
+    "url": "https://api.jup.ag/swap/v1/quote?inputMint=So11111111111111111111111111111111111111112&outputMint=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v&amount=abc&slippageBps=50"
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "Content-Type": "application/json",
+      "x-ratelimit-remaining": "1",
+      "x-ratelimit-current": "4",
+      "x-ratelimit-reset": "1793521974"
+    },
+    "body": {
+      "error": "Query parameter amount cannot be parsed: ParseIntError { kind: InvalidDigit }"
+    }
+  },
+  "note": "Real answer of 2026-11-01, unchanged."
+}
