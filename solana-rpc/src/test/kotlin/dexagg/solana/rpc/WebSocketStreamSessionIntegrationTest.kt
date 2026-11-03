@@ -178,10 +178,50 @@ class WebSocketStreamSessionIntegrationTest {
             server.streamSubscriptionCount("programSubscribe") == 1 && server.streamSubscriptionCount("slotSubscribe") == 1
         }
         server.streamMode = StreamMode.UP
-        server.slot = 3 // a slot notification comes, but no confirmation ever came
-        assertNull(events.poll(300, TimeUnit.MILLISECONDS), "no event for an unconfirmed subscription")
+        server.slot = 3 // a slot notification comes, but no confirmation of the program ever came
+        // The fake may still answer the last request (slotSubscribe) if the mode changed while it handled it (4.4).
+        // The program request was handled before it, on the same connection, so its confirmation never comes.
+        // A session that is fully confirmed is the barrier: its Slot shows that the fake has sent the slot change to all.
+        val barrierEvents = LinkedBlockingQueue<StreamEvent>()
+        val barrier = session()
+        barrier.open(listOf(ProgramSubscription(otherProgram)), barrierEvents::add)
+        repeat(2) { assertIs<StreamEvent.Subscribed>(barrierEvents.poll(10, TimeUnit.SECONDS) ?: fail("no confirmation")) }
+        server.slot = 4
+        while (barrierEvents.poll(10, TimeUnit.SECONDS) ?: fail("no slot for the barrier") !is StreamEvent.Slot) {
+            // wait for the barrier's Slot
+        }
+        val seen = generateSequence { events.poll() }.toList()
+        assertTrue(
+            seen.none { it is StreamEvent.Subscribed && it.target == program },
+            "no event for an unconfirmed subscription",
+        )
         assertFalse(session.isLive(clock.instant()))
         assertNull(session.liveSince)
+    }
+
+    @Test
+    fun `close returns at once while the server does not answer the handshake`() {
+        java.net.ServerSocket(0, 10, java.net.InetAddress.getLoopbackAddress()).use { silent ->
+            val session =
+                WebSocketStreamSession(
+                    "test-provider",
+                    URI("ws://127.0.0.1:${silent.localPort}"),
+                    clock,
+                    silenceLimit,
+                    connectTimeout = Duration.ofSeconds(30),
+                )
+            sessions += session
+            session.open(listOf(ProgramSubscription(program)), events::add)
+            val accepted = silent.accept() // TCP is up, the WebSocket handshake is never answered
+            val began = System.nanoTime()
+            session.close()
+            val tookMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began)
+            assertTrue(tookMs < 2_000, "close() took $tookMs ms")
+            val closed = assertIs<StreamEvent.Closed>(next())
+            assertEquals(StreamClosedReason.CLOSED_BY_CLIENT, closed.reason)
+            assertNull(events.poll(300, TimeUnit.MILLISECONDS))
+            accepted.close()
+        }
     }
 
     @Test

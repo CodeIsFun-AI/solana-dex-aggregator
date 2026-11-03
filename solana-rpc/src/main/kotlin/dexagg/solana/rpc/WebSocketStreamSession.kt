@@ -86,9 +86,12 @@ class WebSocketStreamSession(
             "The subscriptions of provider '$providerName' hold the same program twice."
         }
         val requests = LinkedHashMap<Long, Pair<String, ObjectNode>>()
-        var nextId = 1L
-        subscriptions.forEach { requests[nextId++] = it.programId to programRequest(nextId - 1, it) }
-        requests[nextId] = StreamEvent.Subscribed.SLOT_TARGET to slotRequest(nextId)
+        subscriptions.forEachIndexed { index, subscription ->
+            val id = index + 1L
+            requests[id] = subscription.programId to programRequest(id, subscription)
+        }
+        val slotId = subscriptions.size + 1L
+        requests[slotId] = StreamEvent.Subscribed.SLOT_TARGET to slotRequest(slotId)
         synchronized(lock) {
             this.listener = listener
             requests.forEach { (id, pair) -> requestTargets[id] = pair.first }
@@ -124,7 +127,8 @@ class WebSocketStreamSession(
             }
         emitClosed(StreamClosedReason.CLOSED_BY_CLIENT, null)
         ws?.abort()
-        if (ownsHttpClient) httpClient.close()
+        // shutdownNow() does not wait for a connection attempt that is still pending (HttpClient.close() would).
+        if (ownsHttpClient) httpClient.shutdownNow()
     }
 
     // ---- requests
