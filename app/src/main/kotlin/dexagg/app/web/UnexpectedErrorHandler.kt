@@ -84,17 +84,15 @@ class UnexpectedErrorHandler {
             }
         }
 
+    /**
+     * Only the exception itself is checked, never its causes: a failure while talking to a provider,
+     * even with a reset or broken pipe inside, is a real backend error (500).
+     */
     private fun isClientDisconnect(exception: Throwable): Boolean {
-        var current: Throwable? = exception
-        var depth = 0
-        while (current != null && depth < 10) {
-            if (current is AsyncRequestNotUsableException || current.javaClass.simpleName == "ClientAbortException") return true
-            if (current is IOException) {
-                val text = current.message.orEmpty()
-                if ("Broken pipe" in text || "Connection reset by peer" in text) return true
-            }
-            current = current.cause
-            depth++
+        if (exception is AsyncRequestNotUsableException || exception.javaClass.simpleName == "ClientAbortException") return true
+        if (exception is IOException) {
+            val text = exception.message.orEmpty()
+            return "Broken pipe" in text || "Connection reset by peer" in text
         }
         return false
     }

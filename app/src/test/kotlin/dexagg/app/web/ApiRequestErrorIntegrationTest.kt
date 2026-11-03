@@ -84,6 +84,9 @@ class ApiRequestErrorIntegrationTest {
         @GetMapping("/api/test-only/broken-pipe")
         fun brokenPipe(): String = throw IOException("Broken pipe")
 
+        @GetMapping("/api/test-only/provider-reset")
+        fun providerReset(): String = throw IllegalStateException("provider call failed", IOException("Connection reset by peer"))
+
         @GetMapping("/api/test-only/throw")
         fun fail(): String = throw IllegalStateException(SECRET_DETAIL)
     }
@@ -203,5 +206,13 @@ class ApiRequestErrorIntegrationTest {
             assertEquals("", response.contentAsString, path)
         }
         assertDebugOnly()
+    }
+
+    @Test
+    fun `a provider failure with a reset in its causes still gives 500 INTERNAL_ERROR and an ERROR line`() {
+        val response = mockMvc.perform(get("/api/test-only/provider-reset")).andReturn().response
+        assertEquals(500, response.status)
+        assertEquals("""{"error":{"code":"INTERNAL_ERROR","message":"Internal error."}}""", response.contentAsString)
+        assertEquals(1, appender.list.count { it.level == Level.ERROR })
     }
 }
