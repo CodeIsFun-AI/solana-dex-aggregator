@@ -151,6 +151,22 @@ class FakeRpcControlIntegrationTest {
     }
 
     @Test
+    fun `a refused getTokenAccountsByOwner gets HTTP 403 with code -32602 and is counted`() {
+        server.setRefusals(setOf("getTokenAccountsByOwner"))
+
+        val reply =
+            http.rpc(
+                "getTokenAccountsByOwner",
+                listOf(account.pubkey, mapOf("mint" to account.pubkey), mapOf("encoding" to "base64")),
+            )
+
+        assertEquals(403, reply.status)
+        assertEquals(-32602, reply.json["error"]["code"].intValue())
+        assertEquals("Refused by fake server", reply.json["error"]["message"].stringValue())
+        assertEquals(1, server.requestCount("getTokenAccountsByOwner"))
+    }
+
+    @Test
     fun `refused calls are counted as requests of their method`() {
         server.setRefusals(setOf("getProgramAccounts"), maxMultipleAccounts = 1)
 
