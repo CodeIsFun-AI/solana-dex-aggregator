@@ -32,7 +32,7 @@ data class OrcaWhirlpoolsStatic(
  * [nextTickArrays] is how many tick arrays [liveAccounts] names in each direction after the current one (default 3).
  *
  * It decodes the accounts, names the live accounts, and builds the pool with the exact-input swap of the program
- * (static and adaptive fee, both tick array formats). [spotPrice] comes with SOLANADEXA-63; until then it gives `null`.
+ * (static and adaptive fee, both tick array formats). [spotPrice] gives the price from the square root price.
  * Every function gives `null` or a failure for broken data; none of them throws for bad chain data.
  */
 class OrcaWhirlpoolsAdapter(
@@ -188,14 +188,24 @@ class OrcaWhirlpoolsAdapter(
         )
     }
 
-    /** Not built yet (SOLANADEXA-63). */
+    /**
+     * The price from the square root price of the pool account: `sqrtPrice² / 2^128` (the vault amounts are not used,
+     * because they are wrong for a concentrated pool). `null` if the account is not a Whirlpool or the square root
+     * price is zero. For USD prices only, never for swap math.
+     */
     override fun spotPrice(
         static: PoolStatic,
         poolAccount: SolanaAccount,
         vaultAmounts: Pair<BigInteger, BigInteger>,
-    ): PriceFraction? = null
+    ): PriceFraction? {
+        val sqrt = WhirlpoolDecoder.pool(poolAccount, programId)?.sqrtPrice ?: return null
+        if (sqrt.signum() <= 0) return null
+        return PriceFraction(sqrt * sqrt, BigInteger.ONE.shiftLeft(2 * Q64_BITS))
+    }
 
     companion object {
+        private const val Q64_BITS = 64
+
         /** How many tick arrays are read in each direction after the current one (architecture.md 6.5). */
         const val DEFAULT_NEXT_TICK_ARRAYS = 3
 

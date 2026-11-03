@@ -1,0 +1,9 @@
+{
+  "name": "raydium-clmm-price-test-vectors",
+  "private": true,
+  "type": "module",
+  "description": "Makes spot-price.csv for the Raydium CLMM spot price test with the official Raydium SDK.",
+  "dependencies": {
+    "@raydium-io/raydium-sdk-v2": "0.2.8-alpha"
+  }
+}

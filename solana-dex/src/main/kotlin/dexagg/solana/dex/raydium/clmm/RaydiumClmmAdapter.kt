@@ -30,7 +30,7 @@ data class RaydiumClmmStatic(
  * [nextTickArrays] is how many initialized tick arrays [liveAccounts] names in each direction (default 3).
  *
  * It decodes the accounts, names the live accounts, and builds the pool with the plain exact-input swap of the
- * program (ADR-017). [spotPrice] comes with SOLANADEXA-63; until then it gives `null`.
+ * program (ADR-017). [spotPrice] gives the price from the square root price.
  * Every function gives `null` or a failure for broken data; none of them throws for bad chain data.
  */
 class RaydiumClmmAdapter(
@@ -197,14 +197,26 @@ class RaydiumClmmAdapter(
         )
     }
 
-    /** Not built yet (SOLANADEXA-63). */
+    /**
+     * The price from the square root price of the pool account: `sqrtPrice² / 2^128` (the vault amounts are not used,
+     * because they are wrong for a concentrated pool). `null` if the account is not a pool, swaps are switched off, or
+     * the square root price is zero or out of range. For USD prices only, never for swap math.
+     */
     override fun spotPrice(
         static: PoolStatic,
         poolAccount: SolanaAccount,
         vaultAmounts: Pair<BigInteger, BigInteger>,
-    ): PriceFraction? = null
+    ): PriceFraction? {
+        val pool = ClmmDecoder.pool(poolAccount, programId) ?: return null
+        if ((pool.status and SWAP_DISABLED_MASK) != 0) return null
+        val sqrt = pool.sqrtPriceX64
+        if (sqrt < ClmmSqrtMath.MIN_SQRT_PRICE_X64 || sqrt >= ClmmSqrtMath.MAX_SQRT_PRICE_X64) return null
+        return PriceFraction(sqrt * sqrt, BigInteger.ONE.shiftLeft(2 * Q64_BITS))
+    }
 
     companion object {
+        private const val Q64_BITS = 64
+
         /** Bit 4 of the pool status switches swaps off (`PoolStatusBitIndex::Swap`). */
         private const val SWAP_DISABLED_MASK = 1 shl 4
 
