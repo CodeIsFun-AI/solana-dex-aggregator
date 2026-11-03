@@ -33,21 +33,40 @@ internal object RpcAnswerReader {
                 null
             }
         val error = root?.takeIf { it.isObject }?.get("error")
-        if (error != null && error.isObject) {
-            val codeNode = error.get("code")
-            val code = codeNode?.takeIf { it.isIntegralNumber && it.canConvertToInt() }?.intValue()
-            val messageNode = error.get("message")
-            val message = messageNode?.takeIf { it.isString }?.stringValue()
-            throw AnswerProblem(
-                RpcErrorKind.RPC_ERROR,
-                "JSON-RPC error ${code ?: "with no code"}: ${message ?: "no message"}",
-                code,
-                message,
-            )
-        }
+        if (error != null && error.isObject) throw rpcError(error)
         if (status !in 200..299) throw AnswerProblem(RpcErrorKind.HTTP_STATUS, "HTTP status $status")
         if (root == null || !root.isObject) throw badResponse("the answer is not a JSON object")
         return root.get("result")?.takeIf { !it.isMissingNode } ?: throw badResponse("the answer has no result")
+    }
+
+    /** The problem for a JSON-RPC `error` object. */
+    fun rpcError(error: JsonNode): AnswerProblem {
+        val codeNode = error.get("code")
+        val code = codeNode?.takeIf { it.isIntegralNumber && it.canConvertToInt() }?.intValue()
+        val messageNode = error.get("message")
+        val message = messageNode?.takeIf { it.isString }?.stringValue()
+        return AnswerProblem(
+            RpcErrorKind.RPC_ERROR,
+            "JSON-RPC error ${code ?: "with no code"}: ${message ?: "no message"}",
+            code,
+            message,
+        )
+    }
+
+    /** The address and account of one scan item (`{"pubkey": ..., "account": {...}}`). */
+    fun scanItem(item: JsonNode): Pair<String, Account> {
+        if (!item.isObject) throw badResponse("a scan item is not an object")
+        val pubkey = item.get("pubkey")
+        if (pubkey == null || !pubkey.isString) throw badResponse("a scan item has no pubkey")
+        val account = item.get("account")
+        if (account == null || !account.isObject) throw badResponse("a scan item has no account")
+        return pubkey.stringValue() to account(account)
+    }
+
+    /** The context slot from a `context` object. */
+    fun contextSlotOf(context: JsonNode?): Long {
+        if (context == null || !context.isObject) throw badResponse("the result has no context")
+        return nonNegativeLong(context.get("slot"), "context slot")
     }
 
     fun slot(result: JsonNode): Long = nonNegativeLong(result, "slot")
@@ -84,14 +103,7 @@ internal object RpcAnswerReader {
         val values = result.get("value")
         if (values == null || !values.isArray) throw badResponse("the value is not a list")
         val accounts =
-            values.values().map { item ->
-                if (!item.isObject) throw badResponse("a scan item is not an object")
-                val pubkey = item.get("pubkey")
-                if (pubkey == null || !pubkey.isString) throw badResponse("a scan item has no pubkey")
-                val account = item.get("account")
-                if (account == null || !account.isObject) throw badResponse("a scan item has no account")
-                pubkey.stringValue() to account(account)
-            }
+            values.values().map(::scanItem)
         return slot to accounts
     }
 

@@ -115,11 +115,14 @@ class RpcProviderPool(
 
     override fun getAccountInfo(address: String): AccountResult = call("getAccountInfo") { it.getAccountInfo(address) }
 
-    override fun getMultipleAccounts(addresses: List<String>): MultipleAccountsResult {
+    override fun getMultipleAccounts(
+        addresses: List<String>,
+        dataSlice: DataSlice?,
+    ): MultipleAccountsResult {
         require(addresses.size <= SolanaRpc.MAX_MULTIPLE_ACCOUNTS) {
             "getMultipleAccounts takes at most ${SolanaRpc.MAX_MULTIPLE_ACCOUNTS} addresses, not ${addresses.size}."
         }
-        return call("getMultipleAccounts", skip = { it.maxAccounts < addresses.size }) { it.getMultipleAccounts(addresses) }
+        return call("getMultipleAccounts", skip = { it.maxAccounts < addresses.size }) { it.getMultipleAccounts(addresses, dataSlice) }
     }
 
     override fun getProgramAccounts(
@@ -127,12 +130,25 @@ class RpcProviderPool(
         filters: List<AccountFilter>,
         dataSlice: DataSlice?,
         consumer: ScanConsumer,
+    ): Long = scan("getProgramAccounts", consumer) { it.getProgramAccounts(programId, filters, dataSlice, consumer) }
+
+    override fun getTokenAccountsByOwner(
+        owner: String,
+        mint: String,
+        dataSlice: DataSlice?,
+        consumer: ScanConsumer,
+    ): Long = scan("getTokenAccountsByOwner", consumer) { it.getTokenAccountsByOwner(owner, mint, dataSlice, consumer) }
+
+    /** A scan: before the same scan goes to another provider, the caller throws away what it got (4.1 "Scan shape"). */
+    private fun scan(
+        method: String,
+        consumer: ScanConsumer,
+        action: (SolanaRpc) -> Long,
     ): Long {
         var tries = 0
-        return call("getProgramAccounts") { rpc ->
-            // Before the same scan goes to another provider, the caller throws away what it got (4.1 "Scan shape").
+        return call(method) { rpc ->
             if (tries++ > 0) consumer.onRestart()
-            rpc.getProgramAccounts(programId, filters, dataSlice, consumer)
+            action(rpc)
         }
     }
 

@@ -7,3 +7,8 @@ dependencies {
 
     testImplementation(project(":test-support:fake-rpc"))
 }
+
+// SOLANADEXA-58: the scan test reads 200,000 accounts; a small heap proves that no full list or body is built.
+tasks.withType<Test>().configureEach {
+    maxHeapSize = "256m"
+}

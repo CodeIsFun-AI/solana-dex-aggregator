@@ -19,9 +19,13 @@ interface SolanaRpc {
 
     /**
      * Up to [MAX_MULTIPLE_ACCOUNTS] accounts, one per address, in the same order; a missing account is `null`.
-     * More addresses throw [IllegalArgumentException] before anything is sent.
+     * More addresses throw [IllegalArgumentException] before anything is sent. With a [dataSlice], each account's
+     * data holds only those bytes.
      */
-    fun getMultipleAccounts(addresses: List<String>): MultipleAccountsResult
+    fun getMultipleAccounts(
+        addresses: List<String>,
+        dataSlice: DataSlice? = null,
+    ): MultipleAccountsResult
 
     /**
      * Scan: every account owned by [programId] that matches all [filters]. Each account goes to
@@ -31,6 +35,18 @@ interface SolanaRpc {
     fun getProgramAccounts(
         programId: String,
         filters: List<AccountFilter>,
+        dataSlice: DataSlice?,
+        consumer: ScanConsumer,
+    ): Long
+
+    /**
+     * Scan: every token account of [owner] for the token [mint] (SPL Token and Token-2022). Each account goes to
+     * [ScanConsumer.onAccount], in the order of the answer. With a [dataSlice], each account's data holds only
+     * those bytes. Returns the context slot when the scan is complete (architecture.md 4.1 "Scan shape").
+     */
+    fun getTokenAccountsByOwner(
+        owner: String,
+        mint: String,
         dataSlice: DataSlice?,
         consumer: ScanConsumer,
     ): Long
