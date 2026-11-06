@@ -2,7 +2,6 @@ package dexagg.app.web
 
 import com.fasterxml.jackson.annotation.JsonPropertyOrder
 import dexagg.core.market.MarketSnapshot
-import dexagg.core.market.MarketStore
 import dexagg.core.market.Token
 import dexagg.core.market.TokenId
 import dexagg.core.quote.QuoteOutcome
@@ -22,12 +21,14 @@ import java.math.BigInteger
  * Every parameter is optional text (8.1). The `amount` text is checked here: 1 to 30 digits `0-9` only.
  * A bad or missing `amount` gives `AMOUNT_NOT_VALID`, never `REQUEST_NOT_VALID`. A missing mint gives
  * `TOKEN_NOT_FOUND`. Any other parameter, such as `swapMode`, is ignored.
+ *
+ * One answer comes from one snapshot (ADR-020): the whole body is built from the route and the snapshot
+ * in [QuoteOutcome.Found]. This class never reads the market store.
  */
 @RestController
 @RequestMapping("/api/v1")
 class QuoteController(
     private val quoteService: QuoteService,
-    private val marketStore: MarketStore,
 ) {
     @GetMapping("/quote")
     fun quote(
@@ -43,14 +44,14 @@ class QuoteController(
             QuoteOutcome.NoRouteFound -> ApiErrorCode.NO_ROUTE_FOUND.toResponse()
             QuoteOutcome.DataTooOld -> ApiErrorCode.DATA_TOO_OLD.toResponse()
             QuoteOutcome.NotEnoughLiquidity -> ApiErrorCode.NOT_ENOUGH_LIQUIDITY.toResponse()
-            is QuoteOutcome.Found -> ResponseEntity.ok(outcome.toResponse(marketStore.current()))
+            is QuoteOutcome.Found -> ResponseEntity.ok(outcome.toResponse())
         }
     }
 
     /** The amount text of 8.3: 1 to 30 digits `0-9`. `null` when the text is missing or has another form. */
     private fun parseAmount(text: String?): BigInteger? = if (text != null && AMOUNT_TEXT.matches(text)) BigInteger(text) else null
 
-    private fun QuoteOutcome.Found.toResponse(snapshot: MarketSnapshot): QuoteResponse {
+    private fun QuoteOutcome.Found.toResponse(): QuoteResponse {
         val input = snapshot.tokenOrFail(route.hops.first().tokenIn)
         val output = snapshot.tokenOrFail(route.hops.last().tokenOut)
         return QuoteResponse(
