@@ -1,6 +1,7 @@
 package dexagg.testsupport.fakerpc
 
 import org.java_websocket.WebSocket
+import org.java_websocket.WebSocketImpl
 import org.java_websocket.drafts.Draft
 import org.java_websocket.exceptions.InvalidDataException
 import org.java_websocket.framing.CloseFrame
@@ -45,6 +46,15 @@ internal class StreamHub private constructor(
 
     private val methods = JsonRpcMethods(state)
     private val subscriptions = ConcurrentHashMap<Long, Subscription>()
+
+    /**
+     * The connections whose start the hub has handled and whose end it has not handled yet. A connection is
+     * counted only while it is in this set, Java-WebSocket says it is open, and its socket channel is open.
+     * Java-WebSocket can announce a connection as open after the client has already ended it, and it can close
+     * the socket channel without a close event, so its own state alone is not enough (see [isLive]).
+     */
+    private val liveConnections: MutableSet<WebSocket> = ConcurrentHashMap.newKeySet()
+
     private val nextSubscriptionId = AtomicLong(1)
     private val started = CountDownLatch(1)
 
@@ -96,11 +106,32 @@ internal class StreamHub private constructor(
     }
 
     fun status(): StreamStatus {
+        pruneDeadConnections()
         val all = subscriptions.values
         return StreamStatus(
-            connections = connections.size,
-            subscriptions = METHODS.associateWith { method -> all.count { it.method == method } },
+            connections = liveConnections.count { isLive(it) },
+            subscriptions = METHODS.associateWith { method -> all.count { it.method == method && isLive(it.connection) } },
         )
+    }
+
+    /**
+     * A connection counts only while it is open in both ways: Java-WebSocket still says `OPEN` and its socket
+     * channel is open. Java-WebSocket can close the channel of a quickly aborted connection without a close
+     * event, so its own state alone is not enough.
+     */
+    private fun isLive(conn: WebSocket): Boolean = liveConnections.contains(conn) && conn.isOpen && isSocketOpen(conn)
+
+    /** `true` when Java-WebSocket's socket channel for [conn] is still open; a channel that is gone counts as closed. */
+    private fun isSocketOpen(conn: WebSocket): Boolean = (conn as? WebSocketImpl)?.channel?.isOpen ?: true
+
+    /** Drops connections that ended without a close event, so that no count and no subscription stays behind. */
+    private fun pruneDeadConnections() {
+        val dead = liveConnections.filter { !isLive(it) }
+        if (dead.isEmpty()) return
+        for (conn in dead) {
+            forget(conn)
+            runCatching { removeConnection(conn) }
+        }
     }
 
     fun shutdown() {
@@ -125,8 +156,26 @@ internal class StreamHub private constructor(
         conn: WebSocket,
         handshake: ClientHandshake,
     ) {
-        // A connection that was accepted just before a switch to CLOSED is closed here.
-        if (streamMode == StreamMode.CLOSED) conn.close(CloseFrame.GOING_AWAY, "Stream closed by the fake server")
+        if (!conn.isOpen) {
+            // The client ended the connection before Java-WebSocket announced it as open (a quick abort during
+            // or right after the handshake). Java-WebSocket has just put it in its connections set, but it has
+            // already handled the close, so no close event will come to take it out again. Take it out here.
+            removeConnection(conn)
+            forget(conn)
+            return
+        }
+        if (streamMode == StreamMode.CLOSED) {
+            // A connection that was accepted just before a switch to CLOSED is closed here.
+            conn.close(CloseFrame.GOING_AWAY, "Stream closed by the fake server")
+            return
+        }
+        liveConnections.add(conn)
+    }
+
+    /** Drops a connection and all its subscriptions, so that none of them is counted any more. */
+    private fun forget(conn: WebSocket) {
+        liveConnections.remove(conn)
+        subscriptions.values.removeIf { it.connection === conn }
     }
 
     override fun onClose(
@@ -135,7 +184,7 @@ internal class StreamHub private constructor(
         reason: String?,
         remote: Boolean,
     ) {
-        subscriptions.values.removeIf { it.connection === conn }
+        forget(conn)
     }
 
     override fun onError(
@@ -158,11 +207,14 @@ internal class StreamHub private constructor(
         conn: WebSocket,
         message: String,
     ) {
+        // The stream mode at this moment decides the answer of this request. A later mode change does not
+        // change it, so a subscription that is counted has its answer already decided (architecture.md 4.4).
+        val answeringMode = streamMode
         val request =
             try {
                 Json.mapper.readTree(message)
             } catch (_: JacksonException) {
-                reply(conn, errorReply(null, PARSE_ERROR, "Parse error"))
+                answer(answeringMode, conn, errorReply(null, PARSE_ERROR, "Parse error"))
                 return
             }
         val id = request?.takeIf { it.isObject }?.get("id")
@@ -173,14 +225,14 @@ internal class StreamHub private constructor(
                 ?.takeIf { it.isString }
                 ?.stringValue()
         if (method == null) {
-            reply(conn, errorReply(id, INVALID_REQUEST, "Invalid request"))
+            answer(answeringMode, conn, errorReply(id, INVALID_REQUEST, "Invalid request"))
             return
         }
         try {
             val result = handle(conn, method, request.get("params"))
-            reply(conn, resultReply(id, result))
+            answer(answeringMode, conn, resultReply(id, result))
         } catch (e: JsonRpcError) {
-            reply(conn, errorReply(id, e.code, e.message))
+            answer(answeringMode, conn, errorReply(id, e.code, e.message))
         }
     }
 
@@ -221,7 +273,9 @@ internal class StreamHub private constructor(
                         methods.filters(config?.get("filters")),
                         JsonRpcMethods.AccountOptions.from(config),
                     )
-                subscriptions[subscription.id] = subscription
+                // A subscribe message can arrive after its connection ended, when Java-WebSocket still delivers a
+                // message it read before the end. Such a subscription is never counted.
+                if (isLive(conn)) subscriptions[subscription.id] = subscription
                 Json.mapper.nodeFactory.numberNode(subscription.id)
             }
 
@@ -235,7 +289,7 @@ internal class StreamHub private constructor(
                         emptyList(),
                         JsonRpcMethods.AccountOptions(null),
                     )
-                subscriptions[subscription.id] = subscription
+                if (isLive(conn)) subscriptions[subscription.id] = subscription
                 Json.mapper.nodeFactory.numberNode(subscription.id)
             }
 
@@ -265,7 +319,7 @@ internal class StreamHub private constructor(
         val slot = state.slot
         subscriptions.values
             .filter {
-                it.method == "programSubscribe" && it.programId == account.owner &&
+                isLive(it.connection) && it.method == "programSubscribe" && it.programId == account.owner &&
                     it.filters.all { filter -> filter.matches(account) }
             }.forEach { subscription ->
                 val notification =
@@ -281,7 +335,7 @@ internal class StreamHub private constructor(
     private fun onSlotChange(slot: Long) {
         if (streamMode != StreamMode.UP && streamMode != StreamMode.DROP) return
         val parent = (slot - 1).coerceAtLeast(0)
-        subscriptions.values.filter { it.method == "slotSubscribe" }.forEach { subscription ->
+        subscriptions.values.filter { isLive(it.connection) && it.method == "slotSubscribe" }.forEach { subscription ->
             val notification =
                 notification("slotNotification", subscription.id) {
                     put("parent", parent)
@@ -308,11 +362,13 @@ internal class StreamHub private constructor(
 
     // ---- sending
 
-    private fun reply(
+    private fun answer(
+        answeringMode: StreamMode,
         conn: WebSocket,
         body: ObjectNode,
     ) {
-        if (streamMode == StreamMode.SILENT || streamMode == StreamMode.CLOSED) return
+        // The mode at the moment the request was handled decides: sent in UP and DROP, never in SILENT or CLOSED.
+        if (answeringMode == StreamMode.SILENT || answeringMode == StreamMode.CLOSED) return
         send(conn, body)
     }
 
