@@ -31,7 +31,7 @@ const SCENARIOS: Array<[string, string]> = [
   ['Q-031-11', 'scan matches the raw answer'],
   ['Q-031-12', 'scan with no match'],
   ['Q-031-13', 'DOWN gives HTTP_STATUS'],
-  ['Q-031-14', 'HANG gives TIMEOUT in time'],
+  ['Q-031-14', 'HANG gives TIMEOUT at scan-timeout for a scan, at request-timeout for other calls'],
   ['Q-031-15', 'RPC_ERROR mode gives -32005'],
   ['Q-031-16', 'stopped server gives TRANSPORT'],
   ['Q-031-17', 'non-JSON 2xx gives BAD_RESPONSE'],

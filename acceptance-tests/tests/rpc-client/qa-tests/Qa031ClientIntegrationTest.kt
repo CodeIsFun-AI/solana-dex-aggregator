@@ -117,9 +117,10 @@ class Qa031ClientIntegrationTest {
         url: URI,
         observer: RpcObserver = RpcObserver.NONE,
         timeout: Duration = Duration.ofSeconds(5),
+        scanTimeout: Duration = timeout,
         name: String = "qa-provider",
     ): SolanaRpcClient {
-        val client = SolanaRpcClient(name, url, timeout, observer)
+        val client = SolanaRpcClient(name, url, timeout, observer, scanTimeout = scanTimeout)
         toClose += client
         return client
     }
@@ -404,24 +405,30 @@ class Qa031ClientIntegrationTest {
     }
 
     @Test
-    fun `Q-031-14 mode HANG gives TIMEOUT within the timeout plus 1 second, getProgramAccounts too`() {
+    fun `Q-031-14 mode HANG gives TIMEOUT at scan-timeout for a scan and at request-timeout for other calls`() {
+        // Q-081-3: both limits are given apart from each other, so neither call may use the other's limit
+        // (architecture.md 4.1: scans use scan-timeout, not request-timeout).
         val server = fake()
         server.mode = FakeRpcMode.HANG
-        val timeout = Duration.ofMillis(1500)
-        val client = client(server.url, timeout = timeout)
-        val calls: List<() -> Unit> =
-            listOf(
-                { client.getSlot() },
-                { client.getProgramAccounts(program, emptyList(), null, Collect()) },
-                { client.getMultipleAccounts(listOf(a1.pubkey)) },
-            )
-        calls.forEach { call ->
-            val began = System.nanoTime()
-            val error = rpcFailure(call)
-            val tookMs = (System.nanoTime() - began) / 1_000_000
-            assertEquals(RpcErrorKind.TIMEOUT, error.kind)
-            assertTrue(tookMs <= timeout.toMillis() + 1000, "TIMEOUT came after $tookMs ms")
-        }
+        val requestTimeout = Duration.ofSeconds(1)
+        val scanTimeout = Duration.ofSeconds(3)
+        val client = client(server.url, timeout = requestTimeout, scanTimeout = scanTimeout)
+
+        val scanBegan = System.nanoTime()
+        val scanError = rpcFailure { client.getProgramAccounts(program, emptyList(), null, Collect()) }
+        val scanTookMs = (System.nanoTime() - scanBegan) / 1_000_000
+        assertEquals(RpcErrorKind.TIMEOUT, scanError.kind)
+        // A scan held to request-timeout (1 s) ends far before scan-timeout (3 s) and fails this bound.
+        assertTrue(scanTookMs >= scanTimeout.toMillis() - 100, "the scan gave up after $scanTookMs ms, before scan-timeout")
+        assertTrue(scanTookMs <= scanTimeout.toMillis() + 1000, "the scan gave up after $scanTookMs ms")
+
+        val slotBegan = System.nanoTime()
+        val slotError = rpcFailure { client.getSlot() }
+        val slotTookMs = (System.nanoTime() - slotBegan) / 1_000_000
+        assertEquals(RpcErrorKind.TIMEOUT, slotError.kind)
+        // A call held to scan-timeout (3 s) cannot pass this bound.
+        assertTrue(slotTookMs < scanTimeout.toMillis(), "getSlot gave up after $slotTookMs ms, not at request-timeout")
+        assertTrue(slotTookMs >= requestTimeout.toMillis() - 100, "getSlot gave up after $slotTookMs ms, before request-timeout")
     }
 
     @Test
