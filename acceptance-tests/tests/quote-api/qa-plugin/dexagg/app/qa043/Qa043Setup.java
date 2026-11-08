@@ -125,6 +125,8 @@ public class Qa043Setup {
     /** All fixtures of the quote API tests. Fresh pools are 2 s old; the old pair is 1 h old. */
     private MarketSnapshot fullSnapshot() {
         Instant fresh = Instant.now().minusMillis(2_000);
+        // One pool of the two-hop route is older but still fresh, so the route age must show this one.
+        Instant olderFresh = Instant.now().minusMillis(8_000);
         Instant old = Instant.now().minusSeconds(3_600);
         Map<TokenId, Token> tokens = new HashMap<>();
         List<Pool> pools = new ArrayList<>();
@@ -141,7 +143,7 @@ public class Qa043Setup {
         token(tokens, LIQ_B, "LIQB", 9);
 
         pools.add(pool("qa-pool-sol-usdc", SOL, USDC, fresh, false));
-        pools.add(pool("qa-pool-usdc-bonk", USDC, BONK, fresh, false));
+        pools.add(pool("qa-pool-usdc-bonk", USDC, BONK, olderFresh, false));
         pools.add(pool("qa-pool-dis-ab", DIS_A, DIS_B, fresh, false));
         pools.add(pool("qa-pool-dis-cd", DIS_C, DIS_D, fresh, false));
         pools.add(pool("qa-pool-old", OLD_A, OLD_B, old, false));

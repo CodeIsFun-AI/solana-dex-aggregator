@@ -134,17 +134,24 @@ test.describe('SOLANADEXA-43 quote endpoint from the outside', () => {
     expect(r.json.outputToken).toStrictEqual(TOKEN.BONK)
   })
 
-  test('Q-043-3 AC 5: every success answer has dataAgeMs, a whole number within the freshness limit', async ({
+  test('Q-043-3 AC 5: every success answer has dataAgeMs, the age of the oldest pool, within the freshness limit', async ({
     request,
   }) => {
-    for (const q of [query(SOL, USDC, '1500000000'), query(SOL, BONK, '1000000')]) {
-      const r = await quote(request, service.baseUrl, q)
-      expect(r.status, q).toBe(200)
-      expect(typeof r.json.dataAgeMs, q).toBe('number')
-      expect(Number.isInteger(r.json.dataAgeMs), q).toBe(true)
-      expect(r.json.dataAgeMs, q).toBeGreaterThanOrEqual(0)
-      expect(r.json.dataAgeMs, q).toBeLessThanOrEqual(FRESHNESS_LIMIT_MS)
+    // The direct pool is about 2 s old, the second pool of the two-hop route about 8 s, both fresh.
+    const oneHop = await quote(request, service.baseUrl, query(SOL, USDC, '1500000000'))
+    expect(oneHop.status).toBe(200)
+    const twoHop = await quote(request, service.baseUrl, query(SOL, BONK, '1000000'))
+    expect(twoHop.status).toBe(200)
+    for (const r of [oneHop, twoHop]) {
+      expect(typeof r.json.dataAgeMs).toBe('number')
+      expect(Number.isInteger(r.json.dataAgeMs)).toBe(true)
+      expect(r.json.dataAgeMs).toBeGreaterThanOrEqual(0)
+      expect(r.json.dataAgeMs).toBeLessThanOrEqual(FRESHNESS_LIMIT_MS)
     }
+    expect(oneHop.json.dataAgeMs).toBeGreaterThanOrEqual(1_500)
+    expect(oneHop.json.dataAgeMs).toBeLessThanOrEqual(4_000)
+    // The route age is the largest age of its pools: it shows the 8 s pool, not the 2 s pool.
+    expect(twoHop.json.dataAgeMs).toBeGreaterThanOrEqual(7_000)
   })
 
   test('Q-043-4 8.3 exact success body: the documented fields, amounts as digit strings, one hop', async ({ request }) => {
