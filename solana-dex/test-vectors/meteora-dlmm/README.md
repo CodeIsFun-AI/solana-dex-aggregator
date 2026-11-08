@@ -9,11 +9,19 @@ node make_vectors.mjs > vectors.csv
 cp vectors.csv ../../src/test/resources/vectors/meteora-dlmm.csv
 ```
 
-* The expected outputs come from `swapQuote` of `@meteora-ag/dlmm` 1.7.5 (pinned in `package.json` and
+* The expected outputs come from `swapQuote` of `@meteora-ag/dlmm` **1.9.14** (pinned in `package.json` and
   `package-lock.json`). The Kotlin code is not used. The slippage is 0, and the quote is the gross output (no transfer fee).
-* Why 1.7.5: the DLMM program on mainnet was last deployed at slot about 423.98 million, before the saved fixtures
-  (slot about 464.68 million). Version 1.7.5 models that program. Later SDK versions (1.8 and up) also model limit orders
-  and a fee mode in the pair, which this program does not have.
+* Why 1.9.14: ADR-022. Mainnet and devnet run the 0.12.0 DLMM program, last deployed on mainnet at slot
+  **423,977,638** (2026-06-03; research SOLANADEXA-80). SDK 1.9.14 models it: limit order liquidity in the bins and a
+  fee mode in the pair. SDK 1.7.5, which made the first vectors, models the program before that deployment, so its
+  outputs are wrong for bins that hold orders.
+* Of the 144 vectors of the three saved pairs, **21 rows changed** from 1.7.5 to 1.9.14. The other 123 rows are the
+  same. The changed rows are the pairs whose bins hold non-zero order bytes and whose input reaches them; the largest
+  relative change is about 4.8e-5.
+* The script also makes the **liquidity mining** vectors: the pool `sol-usdc-bs10-liquidity-mining` uses the saved
+  `sol-usdc-bs10` accounts with pair byte 35 set to 1 before decoding (as in research SOLANADEXA-80 section 1.2). The
+  swap does not read bin bytes 112–143 in that kind of pair, so these outputs equal the 1.7.5 outputs of the same pair
+  (checked when the vectors were made: 48 of 48 rows are equal).
 * The SDK reads the wall clock for the variable fee. The script sets `Date.now` to the chain time of each vector.
 * The pairs are the three saved mainnet pairs in `src/test/resources/fixtures` (each fixture file names its source and slot):
   * `sol-usdc-bs10`: SOL/USDC, bin step 10, seven bin arrays (-38 to -32), a bitmap extension account.
@@ -27,3 +35,5 @@ cp vectors.csv ../../src/test/resources/vectors/meteora-dlmm.csv
 * Each pair is quoted at three chain times after the last update of its fee state: inside the filter period, inside the
   decay period, and after the decay period. The same amount gives other outputs at other times.
 * The vector of a Token-2022 mint with a transfer fee runs through `SolanaPool` in `MeteoraDlmmSwapTest`.
+* Fee mode 1 ("only Y") has no vectors: the adapter refuses such a pair until the next task
+  (SOLANADEXA-101) adds its math.
