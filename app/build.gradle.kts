@@ -28,6 +28,29 @@ tasks.bootRun {
     jvmArgs("-Xmx4g")
 }
 
+// The quote speed test (SOLANADEXA-73) runs on its own, by `./gradlew :app:speedTest`: it is tagged
+// `speed`, and the normal `./gradlew build` leaves that tag out.
+tasks.named<Test>("test") {
+    useJUnitPlatform {
+        excludeTags("speed")
+    }
+}
+
+val speedTest by tasks.registering(Test::class) {
+    group = "verification"
+    description = "Runs the quote speed test (SOLANADEXA-73, tag speed)."
+    dependsOn(tasks.named("testClasses"))
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform {
+        includeTags("speed")
+    }
+    maxHeapSize = "4g"
+    testLogging {
+        showStandardStreams = true
+    }
+}
+
 // Web UI (ADR-006, technical-standards.md 11 and 12): `npm ci` and `npm run build` in `web/`, then
 // `web/dist` goes into the static resources of the jar. `-PskipWeb` skips this. `npm` comes from the PATH.
 val webDir = rootProject.layout.projectDirectory.dir("web")
