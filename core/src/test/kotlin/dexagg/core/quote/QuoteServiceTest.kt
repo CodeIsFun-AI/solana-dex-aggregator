@@ -8,11 +8,14 @@ import dexagg.core.search.NOW
 import dexagg.core.search.cp
 import dexagg.core.search.snapshotOf
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.math.BigInteger
 import java.time.Clock
 import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 
 class QuoteServiceTest {
@@ -112,6 +115,29 @@ class QuoteServiceTest {
         assertEquals(1, route.hops.size)
         assertEquals(BigInteger.valueOf(1_000), route.amountIn)
         assertEquals(Duration.ofSeconds(1), route.dataAge)
+    }
+
+    @Test
+    fun `ADR-020 Found holds the snapshot the quote read even when another one is current before quote returns`() {
+        val store = MarketStore()
+        val first = snapshotOf(direct)
+        val later = MarketSnapshot.EMPTY
+        store.publish(first)
+        // The store is read first; this clock publishes the later snapshot when the route search asks for the time.
+        val clock =
+            object : Clock() {
+                override fun getZone(): ZoneId = ZoneOffset.UTC
+
+                override fun withZone(zone: ZoneId): Clock = this
+
+                override fun instant(): Instant {
+                    store.publish(later)
+                    return NOW
+                }
+            }
+        val outcome = QuoteService(3, Duration.ofSeconds(10), rules, store, clock).quote("a", "b", BigInteger.valueOf(1_000))
+        assertSame(first, (outcome as QuoteOutcome.Found).snapshot)
+        assertSame(later, store.current())
     }
 
     @Test

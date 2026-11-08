@@ -1,6 +1,7 @@
 package dexagg.core.quote
 
 import dexagg.core.market.ChainRules
+import dexagg.core.market.MarketSnapshot
 import dexagg.core.market.MarketStore
 import dexagg.core.search.Route
 import dexagg.core.search.RouteSearch
@@ -30,9 +31,15 @@ sealed interface QuoteOutcome {
     /** Paths with fresh pools exist, but none can take the whole amount (check 6). */
     data object NotEnoughLiquidity : QuoteOutcome
 
-    /** The best [route] (check 7). */
+    /**
+     * The best [route] (check 7), and the [snapshot] the quote read (ADR-020).
+     *
+     * Code that turns this into an answer takes the token records from [snapshot], never from a
+     * later read of the market store. The snapshot is immutable.
+     */
     data class Found(
         val route: Route,
+        val snapshot: MarketSnapshot,
     ) : QuoteOutcome
 }
 
@@ -73,7 +80,7 @@ class QuoteService(
             RouteSearchResult.NoPath -> QuoteOutcome.NoRouteFound
             RouteSearchResult.NoFreshPath -> QuoteOutcome.DataTooOld
             RouteSearchResult.NotEnoughLiquidity -> QuoteOutcome.NotEnoughLiquidity
-            is RouteSearchResult.Found -> QuoteOutcome.Found(result.route)
+            is RouteSearchResult.Found -> QuoteOutcome.Found(result.route, snapshot)
         }
     }
 }
