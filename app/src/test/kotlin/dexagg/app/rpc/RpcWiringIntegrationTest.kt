@@ -7,6 +7,7 @@ import ch.qos.logback.core.read.ListAppender
 import dexagg.app.settings.SettingsConfiguration
 import dexagg.solana.rpc.AccountFilter
 import dexagg.solana.rpc.NoProviderAvailableException
+import dexagg.solana.rpc.RpcErrorKind
 import dexagg.solana.rpc.RpcProviderKind
 import dexagg.solana.rpc.RpcProviderPool
 import dexagg.solana.rpc.RpcStatisticsCollector
@@ -192,6 +193,54 @@ class RpcWiringIntegrationTest {
             val hostAndPort = "127.0.0.1:${server.port}"
             assertTrue(lines.none { it.contains(hostAndPort) || it.contains("http://") }, "a log line holds a URL: $lines")
         }
+    }
+
+    @Test
+    fun `SOLANADEXA-11 AC 1 - the pool scans with dexagg rpc scan-timeout and calls other methods with request-timeout`() {
+        // A held provider gives no answer at all: each call can only end at its own time limit.
+        val (a) = servers
+        a.mode = FakeRpcMode.HANG
+        lateinit var scanTiming: Pair<Duration, RpcErrorKind>
+        runner
+            .withPropertyValues(
+                *providerProperties(Triple("free-1", "FREE", a)),
+                "dexagg.rpc.request-timeout=500ms",
+                "dexagg.rpc.scan-timeout=2s",
+                "dexagg.rpc.probe-interval=5m",
+            ).run { context ->
+                assertNull(context.startupFailure)
+                val pool = context.getBean(RpcProviderPool::class.java)
+                val started = System.nanoTime()
+                val scanError =
+                    assertFailsWith<NoProviderAvailableException> {
+                        pool.getProgramAccounts(PROGRAM, listOf(AccountFilter.DataSize(8)), null, NO_ACCOUNTS)
+                    }
+                scanTiming = Duration.ofNanos(System.nanoTime() - started) to scanError.errors.single().kind
+            }
+        // A scan held to request-timeout (500 ms) would be far below 2 s.
+        assertTrue(scanTiming.first >= Duration.ofSeconds(2), "the scan gave up after ${scanTiming.first}")
+        assertEquals(RpcErrorKind.TIMEOUT, scanTiming.second)
+
+        // The failed scan marked the provider down (4.2 rule 4), so the other call gets its own new context.
+        val (b) = servers
+        b.mode = FakeRpcMode.HANG
+        lateinit var otherTiming: Pair<Duration, RpcErrorKind>
+        runner
+            .withPropertyValues(
+                *providerProperties(Triple("free-1", "FREE", b)),
+                "dexagg.rpc.request-timeout=500ms",
+                "dexagg.rpc.scan-timeout=2s",
+                "dexagg.rpc.probe-interval=5m",
+            ).run { context ->
+                assertNull(context.startupFailure)
+                val pool = context.getBean(RpcProviderPool::class.java)
+                val started = System.nanoTime()
+                val error = assertFailsWith<NoProviderAvailableException> { pool.getSlot() }
+                otherTiming = Duration.ofNanos(System.nanoTime() - started) to error.errors.single().kind
+            }
+        // request-timeout is 500 ms: a call held to scan-timeout (2 s) cannot pass this test.
+        assertTrue(otherTiming.first < Duration.ofSeconds(2), "the other call gave up after ${otherTiming.first}")
+        assertEquals(RpcErrorKind.TIMEOUT, otherTiming.second)
     }
 
     private companion object {

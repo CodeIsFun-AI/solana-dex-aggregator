@@ -46,8 +46,9 @@ class SolanaRpcClientIntegrationTest {
     private fun client(
         url: URI = server.url,
         timeout: Duration = Duration.ofSeconds(3),
+        scanTimeout: Duration = timeout,
         name: String = "free-1",
-    ) = SolanaRpcClient(name, url, timeout, observer).also { closeables += it }
+    ) = SolanaRpcClient(name, url, timeout, observer, scanTimeout = scanTimeout).also { closeables += it }
 
     private fun assertSameAccount(
         expected: FakeAccount,
@@ -188,15 +189,20 @@ class SolanaRpcClientIntegrationTest {
     }
 
     @Test
-    fun `mode HANG gives TIMEOUT for getProgramAccounts too`() {
+    fun `mode HANG gives TIMEOUT for getProgramAccounts after scan-timeout, not request-timeout`() {
         server.mode = FakeRpcMode.HANG
+        // request-timeout 3 s, scan-timeout 1 s: a scan held to the request limit cannot pass this test.
+        val scanTimeout = Duration.ofSeconds(1)
         val started = System.nanoTime()
         val error =
             assertFailsWith<RpcException> {
-                client(timeout = Duration.ofSeconds(1)).getProgramAccounts(program, emptyList(), null, RecordingConsumer())
+                client(timeout = Duration.ofSeconds(3), scanTimeout = scanTimeout)
+                    .getProgramAccounts(program, emptyList(), null, RecordingConsumer())
             }
+        val elapsed = Duration.ofNanos(System.nanoTime() - started)
         assertEquals(RpcErrorKind.TIMEOUT, error.kind)
-        assertTrue(Duration.ofNanos(System.nanoTime() - started) < Duration.ofSeconds(2))
+        assertTrue(elapsed >= scanTimeout, "Gave up after $elapsed, before the scan-timeout")
+        assertTrue(elapsed < scanTimeout.plusSeconds(1), "Gave up after $elapsed")
     }
 
     @Test
