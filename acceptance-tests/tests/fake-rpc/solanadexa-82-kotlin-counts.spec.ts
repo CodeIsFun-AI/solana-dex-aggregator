@@ -1,0 +1,76 @@
+import { expect, test } from '@playwright/test'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { CleanCheckout, tail } from '../gradle-build/gradle-build'
+
+// QA acceptance tests for SOLANADEXA-82 (technical part): the Kotlin counts of the fake stream
+// (`streamConnectionCount`, `streamSubscriptionCount`) and `GET /admin/stream` give the same numbers, and a plain
+// JDK client's quick aborts leave no count behind (architecture.md 4.4). This spec copies QA's Kotlin test class
+// into a clean clone of the commit under test and runs it there with Gradle; the module `test-support:fake-rpc`
+// has no HTTP API for the Kotlin counts, so QA tests them as architecture.md requires.
+
+test.describe.configure({ mode: 'serial' })
+
+const SPEC = 'solanadexa-82-kotlin-counts'
+const QA_SOURCE = join(__dirname, 'qa-tests', 'Qa082StreamCountsIntegrationTest.kt')
+const QA_TARGET = 'test-support/fake-rpc/src/test/kotlin/dexagg/testsupport/fakerpc/qa082/Qa082StreamCountsIntegrationTest.kt'
+const QA_CLASS = 'dexagg.testsupport.fakerpc.qa082.Qa082StreamCountsIntegrationTest'
+
+const SCENARIOS: Array<[string, string]> = [
+  ['Q-082-4', 'Kotlin counts and GET /admin/stream give the same numbers, through SILENT and after a quick abort'],
+  ['Q-082-5', '300 quick aborts by a JDK client leave no count in the Kotlin counts or in GET /admin/stream'],
+]
+
+interface CaseResult {
+  status: 'passed' | 'failed' | 'skipped'
+  detail: string
+}
+
+let checkout: CleanCheckout | undefined
+let gradleOutput = ''
+const results = new Map<string, CaseResult>()
+
+function decode(text: string): string {
+  return text
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)))
+    .replace(/&amp;/g, '&')
+}
+
+test.beforeAll(() => {
+  test.setTimeout(20 * 60 * 1000)
+  checkout = new CleanCheckout()
+  checkout.writeFile(QA_TARGET, readFileSync(QA_SOURCE, 'utf8'))
+  const run = checkout.gradle(':test-support:fake-rpc:test', '--tests', QA_CLASS, '--continue')
+  gradleOutput = run.output
+  const dir = join(checkout.dir, 'test-support', 'fake-rpc', 'build', 'test-results', 'test')
+  const file = readdirSync(dir).find((name) => name.includes('Qa082StreamCountsIntegrationTest'))
+  if (!file) throw new Error(`no QA test report; Gradle output:\n${tail(gradleOutput)}`)
+  const reportXml = readFileSync(join(dir, file), 'utf8')
+  const cases = reportXml.matchAll(/<testcase name="([^"]*)"[^>]*?(\/>|>([\s\S]*?)<\/testcase>)/g)
+  for (const match of cases) {
+    const name = decode(match[1])
+    const body = match[3] ?? ''
+    const id = name.split(' ')[0]
+    const status = body.includes('<failure') || body.includes('<error') ? 'failed' : body.includes('<skipped') ? 'skipped' : 'passed'
+    results.set(id, { status, detail: decode(body).slice(0, 4000) })
+  }
+})
+
+test.afterAll(() => checkout?.remove())
+
+for (const [id, title] of SCENARIOS) {
+  test(`${id} ${title}`, () => {
+    const result = results.get(id)
+    expect(result, `no result for ${id}; Gradle output:\n${tail(gradleOutput)}`).toBeDefined()
+    expect(result?.status, result?.detail).toBe('passed')
+  })
+}
+
+test(`${SPEC} reports both scenarios and no failure`, () => {
+  expect(gradleOutput, tail(gradleOutput)).not.toMatch(/FAILED/)
+  expect(results.size).toBe(SCENARIOS.length)
+})
