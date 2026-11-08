@@ -17,6 +17,15 @@ interface QaClass {
   className: string
 }
 
+const SUPPORT: QaClass[] = [
+  {
+    source: 'QaDlmmSupport.kt',
+    target: 'solana-dex/src/test/kotlin/dexagg/solana/dex/meteora/dlmm/qasupport/QaDlmmSupport.kt',
+    module: 'solana-dex',
+    className: 'dexagg.solana.dex.meteora.dlmm.qasupport.QaDlmmSupport',
+  },
+]
+
 const QA_CLASSES: QaClass[] = [
   {
     source: 'Qa054MeteoraDlmmSwapTest.kt',
@@ -71,6 +80,9 @@ test.beforeAll(() => {
   test.setTimeout(20 * 60 * 1000)
   checkout = new CleanCheckout()
   const args: string[] = []
+  for (const support of SUPPORT) {
+    checkout.writeFile(support.target, readFileSync(join(__dirname, 'qa-tests', support.source), 'utf8'))
+  }
   for (const qa of QA_CLASSES) {
     checkout.writeFile(qa.target, readFileSync(join(__dirname, 'qa-tests', qa.source), 'utf8'))
     args.push(`:${qa.module}:test`, '--tests', qa.className)
