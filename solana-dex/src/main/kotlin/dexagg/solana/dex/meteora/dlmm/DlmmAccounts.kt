@@ -28,6 +28,15 @@ data class DlmmVariableParameters(
     val lastUpdateTimestamp: Long,
 )
 
+/** How the bins of a pair are read (architecture.md 6.5, SDK 1.9.14 `isSupportLimitOrder`). */
+enum class DlmmPairKind {
+    /** The bins hold limit order liquidity in bytes 112 to 143. */
+    LIMIT_ORDER,
+
+    /** The same bin bytes are reward and old volume counters; the swap does not read them. */
+    LIQUIDITY_MINING,
+}
+
 /** The fields of an `LbPair` account that the swap needs. */
 data class DlmmPair(
     val staticParameters: DlmmStaticParameters,
@@ -48,7 +57,32 @@ data class DlmmPair(
     val binArrayBitmap: BigInteger,
     /** The slot or time (see [activationType]) when trading starts (u64). */
     val activationPoint: BigInteger,
-)
+    /** `function_type` (pair byte 35): 0 undetermined, 1 liquidity mining, 2 limit order. */
+    val functionType: Int,
+    /** `collect_fee_mode` (pair byte 36): 0 fee from the input, 1 "only Y". */
+    val collectFeeMode: Int,
+    /** The mints of reward 0 and reward 1; the default address means "no reward". */
+    val rewardMints: List<Pubkey>,
+) {
+    /**
+     * The pair kind from the pair bytes (architecture.md 6.5): byte 35 = 2 is a limit order pair, 1 a liquidity
+     * mining pair; with 0, the pair is a limit order pair only when both reward mints are the default address.
+     * `null` for a function type above 2, which the adapter refuses at build time.
+     */
+    val kind: DlmmPairKind?
+        get() =
+            when (functionType) {
+                0 -> if (rewardMints.all { it == NO_REWARD_MINT }) DlmmPairKind.LIMIT_ORDER else DlmmPairKind.LIQUIDITY_MINING
+                1 -> DlmmPairKind.LIQUIDITY_MINING
+                2 -> DlmmPairKind.LIMIT_ORDER
+                else -> null
+            }
+
+    companion object {
+        /** The address `11111111111111111111111111111111`, stored in a reward slot that is not used. */
+        val NO_REWARD_MINT: Pubkey = Pubkey.fromBase58("11111111111111111111111111111111")
+    }
+}
 
 /** A decoded `BinArrayBitmapExtension`: the bitmap rows for bin array indexes from 512 up and from -513 down. */
 data class DlmmBitmapExtension(
@@ -59,11 +93,19 @@ data class DlmmBitmapExtension(
     val negative: List<BigInteger>,
 )
 
-/** One bin: the amounts of both tokens and the price (Q64.64, token Y per token X in smallest units). */
+/**
+ * One bin: the amounts of both tokens and the price (Q64.64, token Y per token X in smallest units), and the limit
+ * order state (SDK 1.9.14 `state/bin.rs`). In a liquidity mining pair [openOrderAmount] and companions are old
+ * reward and volume bytes, and the swap does not read them.
+ */
 data class DlmmBin(
     val amountX: BigInteger,
     val amountY: BigInteger,
     val price: BigInteger,
+    val openOrderAmount: BigInteger,
+    val processedOrderRemainingAmount: BigInteger,
+    /** 1 if the orders sell token X, 0 if they sell token Y. */
+    val limitOrderAskSide: Int,
 )
 
 /** A decoded `BinArray`: 70 bins from `index * 70`. */
@@ -120,6 +162,13 @@ object DlmmDecoder {
             reserveY = DlmmLayout.key(d, DlmmLayout.PAIR_RESERVE_Y),
             binArrayBitmap = DlmmLayout.leUnsigned(d, DlmmLayout.PAIR_BIN_ARRAY_BITMAP, DlmmLayout.PAIR_BITMAP_WORDS * 8),
             activationPoint = DlmmLayout.u64(d, DlmmLayout.PAIR_ACTIVATION_POINT),
+            functionType = DlmmLayout.u8(d, DlmmLayout.PAIR_FUNCTION_TYPE),
+            collectFeeMode = DlmmLayout.u8(d, DlmmLayout.PAIR_COLLECT_FEE_MODE),
+            rewardMints =
+                listOf(
+                    DlmmLayout.key(d, DlmmLayout.PAIR_REWARD_0_MINT),
+                    DlmmLayout.key(d, DlmmLayout.PAIR_REWARD_1_MINT),
+                ),
         )
     }
 
@@ -160,6 +209,9 @@ object DlmmDecoder {
                     amountX = DlmmLayout.u64(d, base + DlmmLayout.BIN_AMOUNT_X),
                     amountY = DlmmLayout.u64(d, base + DlmmLayout.BIN_AMOUNT_Y),
                     price = DlmmLayout.u128(d, base + DlmmLayout.BIN_PRICE),
+                    openOrderAmount = DlmmLayout.u64(d, base + DlmmLayout.BIN_OPEN_ORDER_AMOUNT),
+                    processedOrderRemainingAmount = DlmmLayout.u64(d, base + DlmmLayout.BIN_PROCESSED_ORDER_REMAINING_AMOUNT),
+                    limitOrderAskSide = DlmmLayout.u8(d, base + DlmmLayout.BIN_LIMIT_ORDER_ASK_SIDE),
                 )
             }
         return DlmmBinArray(DlmmLayout.i64(d, DlmmLayout.ARRAY_INDEX), DlmmLayout.key(d, DlmmLayout.ARRAY_PAIR), bins)
