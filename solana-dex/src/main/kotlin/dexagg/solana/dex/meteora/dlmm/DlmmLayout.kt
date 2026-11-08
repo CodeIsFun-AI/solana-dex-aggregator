@@ -24,6 +24,12 @@ internal object DlmmLayout {
     const val PAIR_PROTOCOL_SHARE = 32
     const val PAIR_BASE_FEE_POWER_FACTOR = 34
 
+    /** `StaticParameters.function_type`: 0 undetermined, 1 liquidity mining, 2 limit order (SDK 1.9.14). */
+    const val PAIR_FUNCTION_TYPE = 35
+
+    /** `StaticParameters.collect_fee_mode`: 0 fee from the input, 1 "only Y" (SDK 1.9.14). */
+    const val PAIR_COLLECT_FEE_MODE = 36
+
     // VariableParameters, 32 bytes.
     const val PAIR_VOLATILITY_ACCUMULATOR = 40
     const val PAIR_VOLATILITY_REFERENCE = 44
@@ -42,6 +48,10 @@ internal object DlmmLayout {
     const val PAIR_BIN_ARRAY_BITMAP = 584
     const val PAIR_BITMAP_WORDS = 16
     const val PAIR_ACTIVATION_POINT = 816
+
+    /** `reward_infos[0].mint` and `reward_infos[1].mint`; the default address means "no reward". */
+    const val PAIR_REWARD_0_MINT = 264
+    const val PAIR_REWARD_1_MINT = 408
 
     /** The scan slice: from mint X to the end of reserve Y (mint X, mint Y, reserve X, reserve Y). */
     const val KEYS_OFFSET = PAIR_MINT_X
@@ -67,6 +77,11 @@ internal object DlmmLayout {
     const val BIN_AMOUNT_X = 0
     const val BIN_AMOUNT_Y = 8
     const val BIN_PRICE = 16
+
+    /** Limit order state in a limit order pair (SDK 1.9.14, `state/bin.rs`); a liquidity mining pair reuses them. */
+    const val BIN_OPEN_ORDER_AMOUNT = 112
+    const val BIN_PROCESSED_ORDER_REMAINING_AMOUNT = 128
+    const val BIN_LIMIT_ORDER_ASK_SIDE = 140
 
     private fun tag(vararg values: Int): ByteArray = ByteArray(values.size) { values[it].toByte() }
 

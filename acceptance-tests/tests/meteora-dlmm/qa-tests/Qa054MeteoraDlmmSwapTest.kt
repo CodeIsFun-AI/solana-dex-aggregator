@@ -2,239 +2,49 @@ package dexagg.solana.dex.meteora.dlmm.qa054
 
 // QA acceptance tests for SOLANADEXA-54: Meteora DLMM swap math and pool build (architecture.md 6.3, 6.4, 6.5, 6.6, ADR-016).
 // Written by QA from the criteria. Expected outputs come from two places that do not use the product code:
-//  (1) the vectors made with the DLMM SDK 1.7.5 (the committed vectors file), and
-//  (2) QA's own exact-input swap of the DLMM program, written in this file in BigInteger from the public program rules
-//      and applied to the raw bytes of the saved real mainnet accounts.
+//  (1) the vectors made with the DLMM SDK (the committed vectors file; 1.9.14 since SOLANADEXA-100, ADR-022), and
+//  (2) QA's own exact-input swap of the DLMM program (qa-tests/QaDlmmSupport.kt), written in BigInteger from the public
+//      program rules and applied to the raw bytes of the saved real mainnet accounts.
 // The product is used only through its public API (MeteoraDlmmAdapter, SolanaPool.quote). Every test name starts with its
-// scenario ID. The spec `solanadexa-54-meteora-dlmm-swap.spec.ts` copies this file into a clean clone of the commit under test.
+// scenario ID. The spec `solanadexa-54-meteora-dlmm-swap.spec.ts` copies these files into a clean clone of the commit under
+// test. SOLANADEXA-100 updated the vectors to 1.9.14 and the reference to the limit order liquidity of that SDK; the
+// scenarios and their meaning did not change.
 
 import dexagg.core.market.QuoteResult
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.meteora.dlmm.MeteoraDlmmAdapter
-import dexagg.solana.dex.meteora.dlmm.MeteoraDlmmStatic
+import dexagg.solana.dex.meteora.dlmm.qasupport.ALL
+import dexagg.solana.dex.meteora.dlmm.qasupport.BS10
+import dexagg.solana.dex.meteora.dlmm.qasupport.BS2
+import dexagg.solana.dex.meteora.dlmm.qasupport.BS4
+import dexagg.solana.dex.meteora.dlmm.qasupport.DATA_TIME
+import dexagg.solana.dex.meteora.dlmm.qasupport.NO_FEE
+import dexagg.solana.dex.meteora.dlmm.qasupport.PROGRAM
+import dexagg.solana.dex.meteora.dlmm.qasupport.World
+import dexagg.solana.dex.meteora.dlmm.qasupport.acc
+import dexagg.solana.dex.meteora.dlmm.qasupport.bi
+import dexagg.solana.dex.meteora.dlmm.qasupport.ceilDiv
+import dexagg.solana.dex.meteora.dlmm.qasupport.expectOut
+import dexagg.solana.dex.meteora.dlmm.qasupport.ladder
+import dexagg.solana.dex.meteora.dlmm.qasupport.liquidityMiningPair
+import dexagg.solana.dex.meteora.dlmm.qasupport.quoteDir
+import dexagg.solana.dex.meteora.dlmm.qasupport.refArrays
+import dexagg.solana.dex.meteora.dlmm.qasupport.reference
+import dexagg.solana.dex.meteora.dlmm.qasupport.writeU64
 import dexagg.solana.dex.pool.BuildContext
 import dexagg.solana.dex.pool.BuildResult
 import dexagg.solana.dex.pool.SolanaAccount
-import dexagg.solana.dex.pool.SolanaPool
 import dexagg.solana.dex.token.MintData
 import dexagg.solana.dex.token.TransferFee
 import dexagg.solana.dex.token.TransferFeeConfig
 import java.math.BigInteger
 import java.time.Instant
-import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
-
-private val PROGRAM = Pubkey.fromBase58("LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo")
-private val NO_FEE = MintData(6, null, null)
-private val DATA_TIME: Instant = Instant.ofEpochSecond(1_800_000_000)
-
-private class Fx(val name: String, val address: String, val arrays: List<Long>)
-
-private val BS10 = Fx("sol-usdc-bs10", "BGm1tav58oGcsQJehL9WXBFXF7D27vZsKefj4xJKD5Y", (-38L..-32L).toList())
-private val BS4 = Fx("sol-usdc-bs4", "5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6", (-89L..-83L).toList())
-private val BS2 = Fx("extension-bs2", "HDhWhQCBrSh9xNWmNtsTi86eWj3yCoEiaRodjgNydo1b", (642L..648L).toList())
-private val ALL = listOf(BS10, BS4, BS2)
-
-private class Saved(val header: String, val bytes: ByteArray) {
-    val address: Pubkey =
-        Pubkey.fromBase58(Regex(" ([1-9A-HJ-NP-Za-km-z]{32,44}), owner ").find(header)?.groupValues?.get(1) ?: fail("no address in: $header"))
-    val slot: Long = Regex("slot (\\d+)").find(header)?.groupValues?.get(1)?.toLong() ?: fail("no slot in: $header")
-}
-
-private fun saved(file: String): Saved {
-    val lines =
-        object {}.javaClass.getResourceAsStream("/fixtures/meteora-dlmm-$file.b64")?.bufferedReader()?.readLines()
-            ?: fail("fixture $file is missing")
-    return Saved(lines.first(), Base64.getDecoder().decode(lines.filterNot { it.startsWith("#") || it.isBlank() }.joinToString("")))
-}
-
-private fun arrayFile(f: Fx, index: Long) = "${f.name}-binarray${if (index < 0) "m" else ""}${Math.abs(index)}"
-
-private fun le(d: ByteArray, offset: Int, length: Int): BigInteger = BigInteger(1, d.copyOfRange(offset, offset + length).reversedArray())
-
-private fun leSigned(d: ByteArray, offset: Int, length: Int): BigInteger = BigInteger(d.copyOfRange(offset, offset + length).reversedArray())
-
-private fun bi(v: Long) = BigInteger.valueOf(v)
-
-private fun acc(bytes: ByteArray) = SolanaAccount(PROGRAM, bytes)
-
-/** One saved pair with all its saved accounts. */
-private class World(val fx: Fx) {
-    val pairSaved = saved("${fx.name}-pair")
-    val pair: ByteArray = pairSaved.bytes
-    val address: Pubkey = pairSaved.address
-    val extSaved = saved("${fx.name}-extension")
-    val reserveX = saved("${fx.name}-reservex")
-    val reserveY = saved("${fx.name}-reservey")
-    val arrays: Map<Long, Saved> = fx.arrays.associateWith { saved(arrayFile(fx, it)) }
-    val slot: Long = pairSaved.slot
-    val mintX: Pubkey = Pubkey.fromBytes(pair.copyOfRange(88, 120))
-    val activeId: Int = leSigned(pair, 76, 4).toInt()
-    val binStep: Int = le(pair, 80, 2).toInt()
-    val lastUpdate: Long = leSigned(pair, 56, 8).toLong()
-    val filterPeriod: Long = le(pair, 10, 2).toLong()
-    val decayPeriod: Long = le(pair, 12, 2).toLong()
-
-    val extensionAddress: Pubkey get() = extSaved.address
-
-    /** Bit p of the 128 bytes at 584 is bin array index p - 512; extension rows at 40 (512 + p) and 808 (-513 - p). */
-    val flagged: Set<Long> by lazy {
-        val out = mutableSetOf<Long>()
-        for (p in 0 until 1024) if ((pair[584 + p / 8].toInt() shr (p % 8)) and 1 == 1) out += p - 512L
-        val e = extSaved.bytes
-        for (p in 0 until 12 * 512) {
-            if ((e[40 + p / 8].toInt() shr (p % 8)) and 1 == 1) out += 512L + p
-            if ((e[808 + p / 8].toInt() shr (p % 8)) and 1 == 1) out += -513L - p
-        }
-        out
-    }
-
-    fun staticData(a: MeteoraDlmmAdapter = MeteoraDlmmAdapter()): MeteoraDlmmStatic =
-        assertNotNull(a.decodePool(address, acc(pair))) as MeteoraDlmmStatic
-
-    /** The accounts of a read: reserves, extension, and the bin arrays except [without]. */
-    fun accounts(without: Set<Long> = emptySet(), withExtension: Boolean = true): Map<Pubkey, SolanaAccount?> {
-        val m = LinkedHashMap<Pubkey, SolanaAccount?>()
-        m[reserveX.address] = acc(reserveX.bytes)
-        m[reserveY.address] = acc(reserveY.bytes)
-        m[extensionAddress] = if (withExtension) acc(extSaved.bytes) else null
-        for ((i, s) in arrays) if (i !in without) m[s.address] = acc(s.bytes)
-        return m
-    }
-
-    fun context(
-        time: Long,
-        slot: Long? = this.slot,
-        a: MintData = NO_FEE,
-        b: MintData = NO_FEE,
-        epoch: Long = 7,
-    ) = BuildContext(epoch, Instant.ofEpochSecond(time), DATA_TIME, a, b, slot)
-
-    fun build(
-        time: Long,
-        pairBytes: ByteArray = pair,
-        accounts: Map<Pubkey, SolanaAccount?> = accounts(),
-        slot: Long? = this.slot,
-        a: MintData = NO_FEE,
-        b: MintData = NO_FEE,
-    ): BuildResult = MeteoraDlmmAdapter().buildPool(staticData(), acc(pairBytes), accounts, context(time, slot, a, b))
-
-    fun pool(time: Long, accounts: Map<Pubkey, SolanaAccount?> = accounts(), a: MintData = NO_FEE, b: MintData = NO_FEE): SolanaPool {
-        val r = build(time, accounts = accounts, a = a, b = b)
-        return assertIs<BuildResult.Built>(r, "build failed: $r").pool
-    }
-
-    /** The chain times that touch the three edges of the variable fee update: no update, update, full decay. */
-    fun times(): List<Long> = listOf(lastUpdate + filterPeriod - 1, lastUpdate + filterPeriod, lastUpdate + decayPeriod)
-}
-
-/** The result of QA's reference swap: the gross output (null: not enough liquidity) and the bin ids it took from. */
-private class RefResult(val out: BigInteger?, val touched: List<Int>)
-
-private val FEE_PRECISION = bi(1_000_000_000)
-private val MAX_FEE_RATE = bi(100_000_000)
-
-/** QA's own exact-input swap of the DLMM program (fee up, output down, max input up), on the raw bytes. */
-private fun reference(w: World, arrays: Map<Long, ByteArray>, now: Long, aToB: Boolean, amountIn: BigInteger): RefResult {
-    val p = w.pair
-    val baseFactor = le(p, 8, 2)
-    val filterPeriod = le(p, 10, 2).toLong()
-    val decayPeriod = le(p, 12, 2).toLong()
-    val reduction = le(p, 14, 2)
-    val vfc = le(p, 16, 4)
-    val maxVa = le(p, 20, 4)
-    val power = le(p, 34, 1).toInt()
-    val binStep = bi(w.binStep.toLong())
-    var va = le(p, 40, 4)
-    var vr = le(p, 44, 4)
-    var indexRef = leSigned(p, 48, 4).toInt()
-    val elapsed = now - leSigned(p, 56, 8).toLong()
-    var active = w.activeId
-    if (elapsed >= filterPeriod) {
-        indexRef = active
-        vr = if (elapsed < decayPeriod) va.multiply(reduction).divide(bi(10_000)) else BigInteger.ZERO
-    }
-    val baseFee = baseFactor.multiply(binStep).multiply(bi(10)).multiply(bi(10).pow(power))
-    fun rate(): BigInteger {
-        val sq = va.multiply(binStep).pow(2).multiply(vfc)
-        val variable = sq.add(bi(99_999_999_999)).divide(bi(100_000_000_000))
-        return baseFee.add(variable).min(MAX_FEE_RATE)
-    }
-
-    var left = amountIn
-    var out = BigInteger.ZERO
-    val touched = mutableListOf<Int>()
-    val up = !aToB
-    while (left.signum() > 0) {
-        if (Math.abs(active) > 443_636 + 70) return RefResult(null, touched)
-        val idx = Math.floorDiv(active, 70).toLong()
-        val arr = arrays[idx]
-        if (arr == null) {
-            if (idx in w.flagged) return RefResult(null, touched)
-            val cand = w.flagged.filter { if (up) it > idx else it < idx }
-            if (cand.isEmpty()) return RefResult(null, touched)
-            val next = if (up) cand.min() else cand.max()
-            if (arrays[next] == null) return RefResult(null, touched)
-            active = if (up) (next * 70).toInt() else (next * 70 + 69).toInt()
-            continue
-        }
-        val pos = (active - idx * 70).toInt()
-        val o = 56 + 144 * pos
-        val amountX = le(arr, o, 8)
-        val amountY = le(arr, o + 8, 8)
-        val price = le(arr, o + 16, 16)
-        val available = if (aToB) amountY else amountX
-        if (available.signum() > 0 && price.signum() > 0) {
-            va = maxVa.min(vr.add(bi(Math.abs(indexRef - active).toLong()).multiply(bi(10_000))))
-            val r = rate()
-            val maxIn =
-                if (aToB) ceilDiv(amountY.shiftLeft(64), price) else ceilDiv(amountX.multiply(price), BigInteger.ONE.shiftLeft(64))
-            val feeOnMax = ceilDiv(maxIn.multiply(r), FEE_PRECISION.subtract(r))
-            val maxInWithFee = maxIn.add(feeOnMax)
-            val take: BigInteger
-            val spent: BigInteger
-            if (left >= maxInWithFee) {
-                take = available
-                spent = maxInWithFee
-            } else {
-                val fee = ceilDiv(left.multiply(r), FEE_PRECISION)
-                val after = left.subtract(fee)
-                val raw = if (aToB) after.multiply(price).shiftRight(64) else after.shiftLeft(64).divide(price)
-                take = raw.min(available)
-                spent = left
-            }
-            out = out.add(take)
-            left = left.subtract(spent)
-            touched += active
-        }
-        if (left.signum() > 0) active += if (aToB) -1 else 1
-    }
-    return RefResult(out, touched)
-}
-
-private fun ceilDiv(a: BigInteger, b: BigInteger): BigInteger = a.add(b).subtract(BigInteger.ONE).divide(b)
-
-private fun World.refArrays(without: Set<Long> = emptySet()): Map<Long, ByteArray> =
-    arrays.filterKeys { it !in without }.mapValues { it.value.bytes }
-
-private fun ladder(): List<BigInteger> =
-    (0..16).flatMap { e -> listOf(bi(1), bi(3)).map { it.multiply(bi(10).pow(e)) } }
-
-private fun SolanaPool.quoteDir(aToB: Boolean, amount: BigInteger): QuoteResult = quote(if (aToB) tokenA else tokenB, amount)
-
-private fun expectOut(r: QuoteResult, expected: BigInteger?, what: String) {
-    if (expected == null) {
-        assertEquals(QuoteResult.NotEnoughLiquidity, r, "$what: expected not enough liquidity")
-    } else {
-        val filled = assertIs<QuoteResult.Filled>(r, "$what: expected Filled($expected), got $r")
-        assertEquals(expected, filled.amountOut, what)
-    }
-}
 
 class Qa054MeteoraDlmmSwapTest {
     @Test
@@ -253,7 +63,7 @@ class Qa054MeteoraDlmmSwapTest {
     fun `Q-054-2 F-13 AC 1 the vectors of the DLMM SDK give exactly the same output`() {
         val lines =
             object {}.javaClass.getResourceAsStream("/vectors/meteora-dlmm.csv")?.bufferedReader()?.readLines() ?: fail("no vectors file")
-        val worlds = ALL.associate { it.name to World(it) }
+        val worlds = worlds()
         var checked = 0
         var notEnough = 0
         for (line in lines.drop(1).filter { it.isNotBlank() }) {
@@ -278,7 +88,7 @@ class Qa054MeteoraDlmmSwapTest {
     @Test
     fun `Q-054-3 F-13 AC 1 QA reference swap of the program agrees with the SDK vectors (checks QA own oracle)`() {
         val lines = object {}.javaClass.getResourceAsStream("/vectors/meteora-dlmm.csv")?.bufferedReader()?.readLines() ?: fail("no vectors")
-        val worlds = ALL.associate { it.name to World(it) }
+        val worlds = worlds()
         for (line in lines.drop(1).filter { it.isNotBlank() }) {
             val c = line.split(",")
             val w = worlds.getValue(c[0])
@@ -591,8 +401,15 @@ class Qa054MeteoraDlmmSwapTest {
         assertTrue(rows.any { it[4] == "NOT_ENOUGH" })
         assertTrue(rows.any { it[5].toIntOrNull()?.let { n -> n >= 2 } == true }, "a vector that crosses two or more bins")
     }
-}
 
-private fun writeU64(d: ByteArray, offset: Int, v: Long) {
-    for (i in 0 until 8) d[offset + i] = ((v ushr (8 * i)) and 0xff).toByte()
+    /** The world of each pool label in the vectors file; the liquidity mining pool is the saved bs10 pair with byte 35 = 1. */
+    private fun worlds(): Map<String, World> {
+        val bs10 = World(BS10)
+        return mapOf(
+            "sol-usdc-bs10" to bs10,
+            "sol-usdc-bs4" to World(BS4),
+            "extension-bs2" to World(BS2),
+            "sol-usdc-bs10-liquidity-mining" to World(BS10, liquidityMiningPair(bs10.pair)),
+        )
+    }
 }

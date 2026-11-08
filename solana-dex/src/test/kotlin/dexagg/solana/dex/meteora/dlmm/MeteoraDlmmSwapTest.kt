@@ -121,14 +121,29 @@ class MeteoraDlmmSwapTest {
 
     // ---- vectors ----
 
+    private fun isLiquidityMining(pool: String) = pool.endsWith(LIQUIDITY_MINING_SUFFIX)
+
+    /** The saved pair behind a vector's pool label; the liquidity mining label uses the bs10 pair with byte 35 = 1. */
+    private fun fixtureFor(pool: String): Fixture = if (isLiquidityMining(pool)) bs10 else fixtures.first { it.name == pool }
+
+    /** The pair account of a vector: the saved one, or the saved bs10 pair with byte 35 changed to 1. */
+    private fun pairAccountFor(vector: Vector): SolanaAccount {
+        val f = fixtureFor(vector.pool)
+        return if (isLiquidityMining(vector.pool)) {
+            changed(f) { it[DlmmLayout.PAIR_FUNCTION_TYPE] = FUNCTION_TYPE_LIQUIDITY_MINING.toByte() }
+        } else {
+            account("${f.name}-pair")
+        }
+    }
+
     @Test
     fun `F-13 AC 1 and AC 9 every vector gives exactly the expected output or not enough liquidity`() {
         val vectors = vectors()
         assertTrue(vectors.size >= 10)
         assertTrue(vectors.any { it.aToB } && vectors.any { !it.aToB })
         for (v in vectors) {
-            val f = fixtures.first { it.name == v.pool }
-            val pool = built(read(f), context(seconds = v.timestamp))
+            val f = fixtureFor(v.pool)
+            val pool = built(read(f, pairAccountFor(v)), context(seconds = v.timestamp))
             val result = pool.quote(if (v.aToB) pool.tokenA else pool.tokenB, v.amountIn)
             val expected = if (v.expected == "NOT_ENOUGH") QuoteResult.NotEnoughLiquidity else QuoteResult.Filled(BigInteger(v.expected))
             assertEquals(expected, result, "${v.pool} ${if (v.aToB) "a_to_b" else "b_to_a"} ${v.amountIn} at ${v.timestamp}")
@@ -173,6 +188,155 @@ class MeteoraDlmmSwapTest {
             }
         val inFee = (w.amountIn + BigInteger.valueOf(99)) / BigInteger.valueOf(100)
         assertEquals(plain.quote(plain.tokenB, w.amountIn - inFee), withFee.quote(withFee.tokenB, w.amountIn))
+    }
+
+    // ---- pair kinds and limit order liquidity ----
+
+    private companion object {
+        const val LIQUIDITY_MINING_SUFFIX = "-liquidity-mining"
+        const val FUNCTION_TYPE_LIQUIDITY_MINING = 1
+        const val FUNCTION_TYPE_LIMIT_ORDER = 2
+
+        /** The active bin of the bs10 pair: bin -2391 is bin 59 of bin array -35. */
+        const val ACTIVE_BIN_OFFSET = 59
+        const val ACTIVE_ARRAY_INDEX = -35L
+    }
+
+    private fun zeroU64(
+        data: ByteArray,
+        offset: Int,
+    ) {
+        for (i in 0 until 8) data[offset + i] = 0
+    }
+
+    private fun putU64(
+        data: ByteArray,
+        offset: Int,
+        value: Long,
+    ) {
+        for (i in 0 until 8) data[offset + i] = (value shr (8 * i)).toByte()
+    }
+
+    /**
+     * The bs10 read with every bin's market making amount and order state set to zero, then one bin (the active one)
+     * with [open] of open order liquidity on the side that [askSide] names. With [pairFunctionType] the pair account
+     * gets that `function_type` byte; otherwise it is the saved pair.
+     */
+    private fun orderOnlyRead(
+        askSide: Int,
+        open: Long = 1_000_000_000L,
+        pairFunctionType: Int? = null,
+    ): Read {
+        val poolAccount =
+            if (pairFunctionType == null) {
+                account("${bs10.name}-pair")
+            } else {
+                changed(bs10) { it[DlmmLayout.PAIR_FUNCTION_TYPE] = pairFunctionType.toByte() }
+            }
+        val read = read(bs10, poolAccount)
+        for (account in read.accounts.values) {
+            if (account == null || account.data.size != DlmmLayout.BIN_ARRAY_SIZE) continue
+            for (i in 0 until DlmmLayout.BINS_PER_ARRAY) {
+                val base = DlmmLayout.ARRAY_BINS + i * DlmmLayout.BIN_SIZE
+                zeroU64(account.data, base + DlmmLayout.BIN_AMOUNT_X)
+                zeroU64(account.data, base + DlmmLayout.BIN_AMOUNT_Y)
+                zeroU64(account.data, base + DlmmLayout.BIN_OPEN_ORDER_AMOUNT)
+                zeroU64(account.data, base + DlmmLayout.BIN_PROCESSED_ORDER_REMAINING_AMOUNT)
+                account.data[base + DlmmLayout.BIN_LIMIT_ORDER_ASK_SIDE] = 0
+            }
+        }
+        val active = read.accounts.getValue(DlmmBinArrays.binArrayAddress(read.static.address, ACTIVE_ARRAY_INDEX))!!
+        val base = DlmmLayout.ARRAY_BINS + ACTIVE_BIN_OFFSET * DlmmLayout.BIN_SIZE
+        putU64(active.data, base + DlmmLayout.BIN_OPEN_ORDER_AMOUNT, open)
+        active.data[base + DlmmLayout.BIN_LIMIT_ORDER_ASK_SIDE] = askSide.toByte()
+        return read
+    }
+
+    @Test
+    fun `F-13 AC 1 a bin whose only liquidity is orders is used, on its side only`() {
+        val bidOrders = built(orderOnlyRead(askSide = 0)) // orders selling Y, they count for X to Y
+        val aToB = assertIs<QuoteResult.Filled>(quoteAtoB(bidOrders, 2_000_000_000L))
+        assertTrue(aToB.amountOut.signum() > 0)
+        // the same orders on the ask side sell X, so they do not count for X to Y
+        assertEquals(QuoteResult.NotEnoughLiquidity, quoteAtoB(built(orderOnlyRead(askSide = 1)), 2_000_000_000L))
+        // and the reverse: ask orders count for Y to X, bid orders do not (a small amount fits in the one bin)
+        val reverseIn = BigInteger.valueOf(50_000_000L)
+        val askOrders = built(orderOnlyRead(askSide = 1))
+        val bToA = assertIs<QuoteResult.Filled>(askOrders.quote(askOrders.tokenB, reverseIn))
+        assertTrue(bToA.amountOut.signum() > 0)
+        val bid = built(orderOnlyRead(askSide = 0))
+        assertEquals(QuoteResult.NotEnoughLiquidity, bid.quote(bid.tokenB, reverseIn))
+    }
+
+    @Test
+    fun `a liquidity mining pair ignores non-zero bin bytes 112 to 143`() {
+        fun zeroOrders(read: Read): Read {
+            for (account in read.accounts.values) {
+                if (account == null || account.data.size != DlmmLayout.BIN_ARRAY_SIZE) continue
+                for (i in 0 until DlmmLayout.BINS_PER_ARRAY) {
+                    val base = DlmmLayout.ARRAY_BINS + i * DlmmLayout.BIN_SIZE
+                    zeroU64(account.data, base + DlmmLayout.BIN_OPEN_ORDER_AMOUNT)
+                    zeroU64(account.data, base + DlmmLayout.BIN_PROCESSED_ORDER_REMAINING_AMOUNT)
+                    account.data[base + DlmmLayout.BIN_LIMIT_ORDER_ASK_SIDE] = 0
+                }
+            }
+            return read
+        }
+
+        val lmPair = changed(bs10) { it[DlmmLayout.PAIR_FUNCTION_TYPE] = FUNCTION_TYPE_LIQUIDITY_MINING.toByte() }
+        val savedOrders = read(bs10, lmPair)
+        val noOrders = zeroOrders(read(bs10, lmPair))
+
+        // the saved bs10 bins do carry non-zero order bytes: the two builds differ only in those bytes
+        fun hasOrderBytes(read: Read): Boolean =
+            read.accounts.values.any { account ->
+                account != null &&
+                    account.data.size == DlmmLayout.BIN_ARRAY_SIZE &&
+                    (0 until DlmmLayout.BINS_PER_ARRAY).any { i ->
+                        val base = DlmmLayout.ARRAY_BINS + i * DlmmLayout.BIN_SIZE
+                        DlmmLayout.u64(account.data, base + DlmmLayout.BIN_OPEN_ORDER_AMOUNT).signum() > 0 ||
+                            DlmmLayout.u64(account.data, base + DlmmLayout.BIN_PROCESSED_ORDER_REMAINING_AMOUNT).signum() > 0
+                    }
+            }
+        assertTrue(hasOrderBytes(savedOrders), "the saved bs10 bins have non-zero order bytes")
+        assertTrue(!hasOrderBytes(noOrders), "the copy has the order bytes cleared")
+        for ((amount, aToB) in listOf(3_000_000_000_000L to true, 1_000_000_000_000L to false)) {
+            val withOrders = built(savedOrders)
+            val withoutOrders = built(noOrders)
+            val a = if (aToB) quoteAtoB(withOrders, amount) else withOrders.quote(withOrders.tokenB, BigInteger.valueOf(amount))
+            val b = if (aToB) quoteAtoB(withoutOrders, amount) else withoutOrders.quote(withoutOrders.tokenB, BigInteger.valueOf(amount))
+            assertEquals(b, a, "amount $amount aToB $aToB")
+        }
+    }
+
+    @Test
+    fun `the pair function type and fee mode are checked at build time`() {
+        val base = read(bs10)
+
+        fun build(
+            functionType: Int = 0,
+            feeMode: Int = 0,
+        ) = adapter.buildPool(
+            base.static,
+            changed(bs10) {
+                it[DlmmLayout.PAIR_FUNCTION_TYPE] = functionType.toByte()
+                it[DlmmLayout.PAIR_COLLECT_FEE_MODE] = feeMode.toByte()
+            },
+            base.accounts,
+            context(),
+        )
+
+        // 0 (undetermined, no reward -> limit order), 1 (liquidity mining), and 2 (limit order) are built
+        for (functionType in 0..FUNCTION_TYPE_LIMIT_ORDER) {
+            assertIs<BuildResult.Built>(build(functionType = functionType), "function_type $functionType")
+        }
+        val badType = assertIs<BuildResult.Failed>(build(functionType = 3))
+        assertTrue("function_type" in badType.reason && "3" in badType.reason, badType.reason)
+        // fee mode 1 ("only Y") is a build failure until the next task; 2 is not a known value
+        for (feeMode in 1..2) {
+            val failed = assertIs<BuildResult.Failed>(build(feeMode = feeMode), "collect_fee_mode $feeMode")
+            assertTrue("collect_fee_mode" in failed.reason && "$feeMode" in failed.reason, failed.reason)
+        }
     }
 
     // ---- not enough liquidity and bitmap safety ----

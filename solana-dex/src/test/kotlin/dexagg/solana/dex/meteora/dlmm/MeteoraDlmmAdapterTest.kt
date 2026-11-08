@@ -139,6 +139,10 @@ class MeteoraDlmmAdapterTest {
         assertEquals(0, pair.pairType)
         assertEquals(0, pair.activationType)
         assertEquals(BigInteger.ZERO, pair.activationPoint)
+        assertEquals(0, pair.functionType)
+        assertEquals(0, pair.collectFeeMode)
+        assertEquals(listOf(DlmmPair.NO_REWARD_MINT, DlmmPair.NO_REWARD_MINT), pair.rewardMints)
+        assertEquals(DlmmPairKind.LIMIT_ORDER, pair.kind)
         assertEquals(key(sol), pair.mintX)
         assertEquals(key(usdc), pair.mintY)
         assertEquals(key(pairA.reserveX), pair.reserveX)
@@ -177,6 +181,34 @@ class MeteoraDlmmAdapterTest {
         assertEquals(key("cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij"), pair.mintX)
         assertEquals(key(sol), pair.mintY)
         assertEquals(BigInteger.ZERO, pair.binArrayBitmap)
+    }
+
+    @Test
+    fun `F-11 AC 1 the pair kind comes from bytes 35 and 36 and the reward mints`() {
+        // A real mainnet pair with byte 35 = 0 and reward 0 mint set: a liquidity mining pair (architecture.md 6.5).
+        val reward = assertNotNull(DlmmDecoder.pair(account("reward-pair")))
+        assertEquals(0, reward.functionType)
+        assertEquals(0, reward.collectFeeMode)
+        assertEquals(key("LFG1ezantSY2LPX8jRz2qa31pPEhpwN9msFDzZw4T9Q"), reward.rewardMints[0])
+        assertEquals(DlmmPair.NO_REWARD_MINT, reward.rewardMints[1])
+        assertEquals(DlmmPairKind.LIQUIDITY_MINING, reward.kind)
+        // The three saved pairs have byte 35 = 0 and no reward mint: limit order pairs.
+        for (case in cases) {
+            assertEquals(DlmmPairKind.LIMIT_ORDER, assertNotNull(DlmmDecoder.pair(pool(case))).kind, case.prefix)
+        }
+        // Byte 35 decides on its own too.
+        assertEquals(DlmmPairKind.LIQUIDITY_MINING, changedPair(pairA) { it[DlmmLayout.PAIR_FUNCTION_TYPE] = 1 }.kind)
+        assertEquals(DlmmPairKind.LIMIT_ORDER, changedPair(pairA) { it[DlmmLayout.PAIR_FUNCTION_TYPE] = 2 }.kind)
+        assertNull(changedPair(pairA) { it[DlmmLayout.PAIR_FUNCTION_TYPE] = 3 }.kind)
+    }
+
+    private fun changedPair(
+        case: Case,
+        change: (ByteArray) -> Unit,
+    ): DlmmPair {
+        val data = pool(case).data.copyOf()
+        change(data)
+        return assertNotNull(DlmmDecoder.pair(SolanaAccount(owner, data)))
     }
 
     @Test

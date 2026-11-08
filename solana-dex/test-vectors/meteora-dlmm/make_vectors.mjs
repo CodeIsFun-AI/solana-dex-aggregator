@@ -16,7 +16,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
-const { default: DLMM, createProgram, deriveBinArray, deriveBinArrayBitmapExtension } = require("@meteora-ag/dlmm");
+// The package's CommonJS build replaces module.exports with the DLMM class and copies the named exports onto it.
+const DLMM = require("@meteora-ag/dlmm");
+const { createProgram, deriveBinArray, deriveBinArrayBitmapExtension } = DLMM;
 const { Connection, PublicKey } = require("@solana/web3.js");
 const BN = require("bn.js");
 
@@ -32,10 +34,19 @@ const plainMint = { tlvData: Buffer.alloc(0) }; // no transfer fee; the transfer
 const clock = { epoch: new BN(5) };
 
 // Offsets (seconds) from the last update time of the pair: inside the filter period, inside the decay period, after it.
+// `label` is the pool column; `functionType`, when set, overwrites pair byte 35 before decoding (a saved pair with the
+// byte changed, as in research SOLANADEXA-80 section 1.2), so the SDK reads the bins as a liquidity mining pair.
 const PAIRS = [
-  { name: "sol-usdc-bs10", address: "BGm1tav58oGcsQJehL9WXBFXF7D27vZsKefj4xJKD5Y", offsets: [0, 100, 1000] },
-  { name: "sol-usdc-bs4", address: "5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6", offsets: [0, 100, 1000] },
-  { name: "extension-bs2", address: "HDhWhQCBrSh9xNWmNtsTi86eWj3yCoEiaRodjgNydo1b", offsets: [0, 60, 500] },
+  { name: "sol-usdc-bs10", label: "sol-usdc-bs10", address: "BGm1tav58oGcsQJehL9WXBFXF7D27vZsKefj4xJKD5Y", offsets: [0, 100, 1000] },
+  { name: "sol-usdc-bs4", label: "sol-usdc-bs4", address: "5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6", offsets: [0, 100, 1000] },
+  { name: "extension-bs2", label: "extension-bs2", address: "HDhWhQCBrSh9xNWmNtsTi86eWj3yCoEiaRodjgNydo1b", offsets: [0, 60, 500] },
+  {
+    name: "sol-usdc-bs10",
+    label: "sol-usdc-bs10-liquidity-mining",
+    address: "BGm1tav58oGcsQJehL9WXBFXF7D27vZsKefj4xJKD5Y",
+    offsets: [0, 100, 1000],
+    functionType: 1,
+  },
 ];
 const AMOUNTS_A_TO_B = [1n, 1000n, 1_000_000n, 1_000_000_000n, 100_000_000_000n, 3_000_000_000_000n, 5_000_000_000_000n, 100_000_000_000_000n];
 const AMOUNTS_B_TO_A = [1n, 1000n, 1_000_000n, 1_000_000_000n, 100_000_000_000n, 300_000_000_000n, 1_000_000_000_000n, 3_000_000_000_000n];
@@ -43,7 +54,9 @@ const AMOUNTS_B_TO_A = [1n, 1000n, 1_000_000n, 1_000_000_000n, 100_000_000_000n,
 console.log("pool,direction,amountIn,timestamp,amountOut,binsCrossed");
 for (const pair of PAIRS) {
   const address = new PublicKey(pair.address);
-  const lbPair = program.coder.accounts.decode("lbPair", fixture(`${pair.name}-pair`));
+  const pairBytes = fixture(`${pair.name}-pair`);
+  if (pair.functionType !== undefined) pairBytes[35] = pair.functionType;
+  const lbPair = program.coder.accounts.decode("lbPair", pairBytes);
   const extensionFile = `${pair.name}-extension`;
   const hasExtension = readdirSync(FIXTURES).includes(`meteora-dlmm-${extensionFile}.b64`);
   const extension = hasExtension
@@ -84,7 +97,7 @@ for (const pair of PAIRS) {
         } finally {
           Date.now = realNow;
         }
-        console.log([pair.name, aToB ? "a_to_b" : "b_to_a", amount, timestamp, out, crossed].join(","));
+        console.log([pair.label, aToB ? "a_to_b" : "b_to_a", amount, timestamp, out, crossed].join(","));
       }
     }
   }

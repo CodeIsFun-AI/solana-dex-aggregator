@@ -37,6 +37,7 @@ internal class MeteoraDlmmMath(
     private val pairBitmap: BigInteger,
     private val extension: DlmmExtensionState,
     private val arrays: Map<Long, DlmmBinArray>,
+    private val supportLimitOrder: Boolean,
 ) : DexMath {
     override fun swap(
         netAmountIn: BigInteger,
@@ -112,8 +113,7 @@ internal class MeteoraDlmmMath(
             if (id < parameters.minBinId || id > parameters.maxBinId) return null
             while (left.signum() > 0 && id >= array.startBinId && id < array.startBinId + DlmmLayout.BINS_PER_ARRAY) {
                 val bin = array.bins[(id - array.startBinId).toInt()]
-                val outputSide = if (aToB) bin.amountY else bin.amountX
-                if (outputSide.signum() > 0) {
+                if (outputLiquidity(bin, aToB).signum() > 0) {
                     if (bin.price.signum() == 0) return null
                     val result = swapInBin(bin, left, aToB, totalFeeRate(id))
                     left = left.subtract(result.first)
@@ -125,34 +125,108 @@ internal class MeteoraDlmmMath(
         return out
     }
 
-    /** One bin of the program (`Bin::swap`): the input used with the fee, and the output. */
+    /** The output liquidity a bin offers for this direction: market making plus, in a limit order pair, the orders. */
+    private fun outputLiquidity(
+        bin: DlmmBin,
+        aToB: Boolean,
+    ): BigInteger {
+        val marketMaking = if (aToB) bin.amountY else bin.amountX
+        if (!supportLimitOrder) return marketMaking
+        val orders = orderAmounts(bin, aToB)
+        return marketMaking.add(orders.open).add(orders.processed)
+    }
+
+    /**
+     * The order liquidity of a bin that counts for this direction (SDK 1.9.14
+     * `getLimitOrderAmountsBySwapDirection`): orders that sell token Y count for X to Y, and orders that sell token X
+     * count for Y to X.
+     */
+    private fun orderAmounts(
+        bin: DlmmBin,
+        aToB: Boolean,
+    ): Orders {
+        val askSide = bin.limitOrderAskSide != 0
+        val counts = if (aToB) !askSide else askSide
+        return if (counts) Orders(bin.openOrderAmount, bin.processedOrderRemainingAmount) else NO_ORDERS
+    }
+
+    /**
+     * One bin of the program with the fee from the input (SDK 1.9.14 `swapExactInQuoteAtBin`, fee mode 0): the input
+     * used with its fee, and the output. The input fills the market making amount first, then the processed orders,
+     * then the open orders. If the input is larger than the bin can take, the bin uses only the part that fits.
+     */
     private fun swapInBin(
         bin: DlmmBin,
         amountIn: BigInteger,
         aToB: Boolean,
         feeRate: BigInteger,
     ): Pair<BigInteger, BigInteger> {
-        val maxOut = if (aToB) bin.amountY else bin.amountX
-        val maxIn = if (aToB) shlDivUp(maxOut, bin.price) else mulShrUp(maxOut, bin.price)
-        val denominator = FEE_PRECISION.subtract(feeRate)
-        val maxFee =
-            maxIn
-                .multiply(feeRate)
-                .add(denominator)
-                .subtract(BigInteger.ONE)
-                .divide(denominator)
-        val maxInWithFee = maxIn.add(maxFee)
-        if (amountIn > maxInWithFee) return maxInWithFee to maxOut
+        // `getExcludedFeeAmount`: the fee from the input, rounded up.
         val fee = amountIn.multiply(feeRate).add(FEE_PRECISION.subtract(BigInteger.ONE)).divide(FEE_PRECISION)
-        val afterFee = amountIn.subtract(fee)
-        val computed =
-            if (aToB) {
-                afterFee.multiply(bin.price).shiftRight(SCALE_OFFSET)
-            } else {
-                afterFee.shiftLeft(SCALE_OFFSET).divide(bin.price)
+        val marketMaking = if (aToB) bin.amountY else bin.amountX
+        var usedIn = BigInteger.ZERO
+        var out = BigInteger.ZERO
+        var left = amountIn.subtract(fee)
+
+        val mmFill = fill(left, marketMaking, bin.price, aToB)
+        usedIn = usedIn.add(mmFill.amountIn)
+        out = out.add(mmFill.amountOut)
+        left = mmFill.amountLeft
+
+        if (supportLimitOrder && left.signum() > 0) {
+            val orders = orderAmounts(bin, aToB)
+            val processed = fill(left, orders.processed, bin.price, aToB)
+            usedIn = usedIn.add(processed.amountIn)
+            out = out.add(processed.amountOut)
+            left = processed.amountLeft
+            if (left.signum() > 0) {
+                val open = fill(left, orders.open, bin.price, aToB)
+                usedIn = usedIn.add(open.amountIn)
+                out = out.add(open.amountOut)
+                left = open.amountLeft
             }
-        return amountIn to computed.min(maxOut)
+        }
+
+        // If the input is not used up, the fee is taken again on the used part only (`getIncludedFeeAmount`).
+        return if (left.signum() == 0) amountIn to out else includedFee(usedIn, feeRate) to out
     }
+
+    /** Fills [amount] against the [capacity] output of one bin: the input used and the output of the part that fits. */
+    private fun fill(
+        amount: BigInteger,
+        capacity: BigInteger,
+        price: BigInteger,
+        aToB: Boolean,
+    ): Fill {
+        val maxIn = if (aToB) shlDivUp(capacity, price) else mulShrUp(capacity, price)
+        if (amount >= maxIn) return Fill(maxIn, amount.subtract(maxIn), capacity)
+        val output = if (aToB) amount.multiply(price).shiftRight(SCALE_OFFSET) else amount.shiftLeft(SCALE_OFFSET).divide(price)
+        return Fill(amount, BigInteger.ZERO, output)
+    }
+
+    /** The input with its fee for a part of the input (`getIncludedFeeAmount`), rounded up. */
+    private fun includedFee(
+        excluded: BigInteger,
+        feeRate: BigInteger,
+    ): BigInteger {
+        val denominator = FEE_PRECISION.subtract(feeRate)
+        return excluded
+            .multiply(FEE_PRECISION)
+            .add(denominator)
+            .subtract(BigInteger.ONE)
+            .divide(denominator)
+    }
+
+    private data class Fill(
+        val amountIn: BigInteger,
+        val amountLeft: BigInteger,
+        val amountOut: BigInteger,
+    )
+
+    private data class Orders(
+        val open: BigInteger,
+        val processed: BigInteger,
+    )
 
     private fun shlDivUp(
         x: BigInteger,
@@ -182,5 +256,6 @@ internal class MeteoraDlmmMath(
         val VARIABLE_FEE_SCALE: BigInteger = BigInteger.valueOf(100_000_000_000L)
         val VARIABLE_FEE_ROUNDING: BigInteger = BigInteger.valueOf(99_999_999_999L)
         val U64_MAX: BigInteger = BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE)
+        val NO_ORDERS = Orders(BigInteger.ZERO, BigInteger.ZERO)
     }
 }
