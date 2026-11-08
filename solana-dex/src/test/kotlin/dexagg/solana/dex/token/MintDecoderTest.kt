@@ -127,6 +127,66 @@ class MintDecoderTest {
     }
 
     @Test
+    fun `167 bytes with one tail byte of any value decode with no fee and no symbol`() {
+        for (value in listOf(0x00, 0x01, 0xFF)) {
+            val data = syntheticMint(byteArrayOf(value.toByte()))
+            assertEquals(167, data.size)
+            val mint = MintDecoder.decode(token2022Owner, data)
+            assertNull(mint.transferFee)
+            assertNull(mint.tokenMetadataSymbol)
+        }
+    }
+
+    @Test
+    fun `168 and 169 bytes with tail type 0 decode with no fee and no symbol`() {
+        for (tail in listOf(byteArrayOf(0x00, 0x00), byteArrayOf(0x00, 0x00, 0x00))) {
+            val mint = MintDecoder.decode(token2022Owner, syntheticMint(tail))
+            assertNull(mint.transferFee)
+            assertNull(mint.tokenMetadataSymbol)
+        }
+    }
+
+    @Test
+    fun `168 and 169 bytes with a tail type other than 0 give a decode error`() {
+        for (tail in listOf(byteArrayOf(0x01, 0x00), byteArrayOf(0x01, 0x00, 0x00))) {
+            assertThrows<TokenDecodeException> { MintDecoder.decode(token2022Owner, syntheticMint(tail)) }
+        }
+    }
+
+    @Test
+    fun `a valid list followed by type 0 padding decodes the entries before it`() {
+        val feeList = entry(1, feeValue(5, 100, 25, 9, 200, 50))
+        // Type 0 ends the list, whatever follows it: two more zero bytes are ignored.
+        for (padding in listOf(byteArrayOf(0x00, 0x00), byteArrayOf(0x00, 0x00, 0x01, 0x00))) {
+            val mint = MintDecoder.decode(token2022Owner, syntheticMint(feeList + padding))
+            val config = assertNotNull(mint.transferFee)
+            assertEquals(TransferFee(BigInteger.valueOf(5), BigInteger.valueOf(100), 25), config.older)
+            assertEquals(TransferFee(BigInteger.valueOf(9), BigInteger.valueOf(200), 50), config.newer)
+        }
+    }
+
+    @Test
+    fun `a valid list followed by 1 to 3 bytes starting with a type other than 0 gives a decode error`() {
+        val feeList = entry(1, feeValue(5, 100, 25, 9, 200, 50))
+        // Two and three tail bytes: the type is not 0, and fewer than 2 bytes are left for its length.
+        assertThrows<TokenDecodeException> { MintDecoder.decode(token2022Owner, syntheticMint(feeList + byteArrayOf(0x01, 0x00))) }
+        assertThrows<TokenDecodeException> {
+            MintDecoder.decode(token2022Owner, syntheticMint(feeList + byteArrayOf(0x01, 0x00, 0x05)))
+        }
+        // One stray byte is padding and never a type: the list ends and the entry before it decodes.
+        val mint = MintDecoder.decode(token2022Owner, syntheticMint(feeList + byteArrayOf(0x01)))
+        assertNotNull(mint.transferFee)
+    }
+
+    @Test
+    fun `SOLANADEXA-13 AC 8 a cut TransferFeeConfig header gives a decode error, never no fee`() {
+        // The list ends after the type and length of a TransferFeeConfig entry: its value is missing.
+        assertThrows<TokenDecodeException> { MintDecoder.decode(token2022Owner, syntheticMint(u16(1) + u16(108))) }
+        // The list ends inside the entry header of a TransferFeeConfig: the type is there, the length is not.
+        assertThrows<TokenDecodeException> { MintDecoder.decode(token2022Owner, syntheticMint(u16(1) + byteArrayOf(0x00))) }
+    }
+
+    @Test
     fun `wrong owner gives a decode error`() {
         assertThrows<TokenDecodeException> { MintDecoder.decode(ProgramIds.CLOCK_SYSVAR, TokenFixtures.load("usdc-mint")) }
         assertThrows<TokenDecodeException> {

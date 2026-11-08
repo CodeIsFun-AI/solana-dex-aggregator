@@ -62,11 +62,16 @@ object MintDecoder {
         var fee: TransferFeeConfig? = null
         var symbol: String? = null
         val reader = ByteReader(data, ACCOUNT_TYPE_OFFSET + 1, "The mint extension list")
-        // Entries: type (u16), length (u16), value. Type 0 (and a lone tail shorter than a header) ends the list.
-        while (reader.remaining() >= 4) {
+        // Entries: type (u16), length (u16), value, as the Token-2022 program parses them (architecture.md 6.2).
+        // One byte left is padding and ends the list. Type 0 ends it, whatever follows.
+        while (true) {
+            if (reader.remaining() <= 1) break
             val type = reader.u16()
-            val length = reader.u16()
             if (type == 0) break
+            if (reader.remaining() < 2) {
+                throw TokenDecodeException("Extension $type has no room for its length: ${reader.remaining()} bytes are left.")
+            }
+            val length = reader.u16()
             if (length > reader.remaining()) {
                 throw TokenDecodeException("Extension $type has $length bytes, but ${reader.remaining()} bytes are left.")
             }
