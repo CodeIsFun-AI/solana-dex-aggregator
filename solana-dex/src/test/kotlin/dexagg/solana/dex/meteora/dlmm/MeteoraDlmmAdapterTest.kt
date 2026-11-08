@@ -86,7 +86,26 @@ class MeteoraDlmmAdapterTest {
             ),
         )
 
-    private val cases = listOf(pairA, pairB, pairC)
+    /** A real pair whose `collect_fee_mode` is 1, with an extension and the arrays around the active bin. */
+    private val pairD =
+        Case(
+            "fee-mode-1-bs30",
+            "8uwFMFCUDi61rgT1e6bUuDEfaUcN6roSoL7qHkp2NtHk",
+            "56T9BSWZrJ9XJ7xYToa5MWiPw3qBAzsysCffFuSA8w5B",
+            "83yXYwdnisVRUApS5UZ4yzzHsK6Pq5ZopcS2ZfjwTW1T",
+            "8ZUZrWEpyNcYAtSKQkSycJzWjAzbr5fh7verpcoC98Da",
+            listOf(
+                -14L to "9UvjZ1BzURnzbGvvBYqQsnMb2EdQcbfS2R5WMagMWoQY",
+                -13L to "78GQmhQjDbcLj6xbfKEDd2N57GaApTgEtuB9jUT11kme",
+                -12L to "8NSpHQHMosKBXzRG8E7DZhUmSkUQP5h6cu2NjcH4sc7d",
+                -11L to "9VjjBzMhDCW2EEox9NB3z16Amw6gp3YUaoZyrTv6rG5V",
+                -15L to "B96jFvcEeqkEyczWHSe3r8HRoxyE1k5g9KdZxjPdp8Dq",
+                -16L to "DdtnPnRdbe2KjMSQbDmx6NmsKXMeETMdR3Xp9Y6DnrMg",
+                -17L to "EqpCJLksREHiPXr9QGJHL6bVMRzRCWz5eyr1ESGwvFm7",
+            ),
+        )
+
+    private val cases = listOf(pairA, pairB, pairC, pairD)
 
     private fun key(text: String) = Pubkey.fromBase58(text)
 
@@ -181,6 +200,19 @@ class MeteoraDlmmAdapterTest {
         assertEquals(key("cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij"), pair.mintX)
         assertEquals(key(sol), pair.mintY)
         assertEquals(BigInteger.ZERO, pair.binArrayBitmap)
+    }
+
+    @Test
+    fun `F-11 AC 1 LbPair of a fee mode 1 pair decodes`() {
+        val pair = assertNotNull(DlmmDecoder.pair(pool(pairD)))
+        assertEquals(-957, pair.activeId)
+        assertEquals(30, pair.binStep)
+        assertEquals(0, pair.status)
+        assertEquals(2, pair.functionType)
+        assertEquals(1, pair.collectFeeMode)
+        assertEquals(DlmmPairKind.LIMIT_ORDER, pair.kind)
+        assertEquals(key(pairD.reserveX), pair.reserveX)
+        assertEquals(key(pairD.reserveY), pair.reserveY)
     }
 
     @Test

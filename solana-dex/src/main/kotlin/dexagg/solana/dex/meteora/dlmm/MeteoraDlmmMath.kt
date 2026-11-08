@@ -26,7 +26,8 @@ internal sealed interface DlmmExtensionState {
  * [volatilityReference] and [indexReference] are the values after the program's update at the start of a swap, made
  * for the chain time of the build (architecture.md 6.5). The next bin array with liquidity comes from the pair
  * bitmap and the extension; if that array is not in [arrays], the swap stops there with `NotEnoughLiquidity` and
- * never jumps over it (architecture.md 6.4). The object is immutable.
+ * never jumps over it (architecture.md 6.4). With [feeOnOutputWhenXtoY] the pair has fee mode 1 ("only Y"), so X to Y
+ * takes the fee from the output and Y to X from the input. The object is immutable.
  */
 internal class MeteoraDlmmMath(
     private val parameters: DlmmStaticParameters,
@@ -38,6 +39,7 @@ internal class MeteoraDlmmMath(
     private val extension: DlmmExtensionState,
     private val arrays: Map<Long, DlmmBinArray>,
     private val supportLimitOrder: Boolean,
+    private val feeOnOutputWhenXtoY: Boolean,
 ) : DexMath {
     override fun swap(
         netAmountIn: BigInteger,
@@ -115,7 +117,7 @@ internal class MeteoraDlmmMath(
                 val bin = array.bins[(id - array.startBinId).toInt()]
                 if (outputLiquidity(bin, aToB).signum() > 0) {
                     if (bin.price.signum() == 0) return null
-                    val result = swapInBin(bin, left, aToB, totalFeeRate(id))
+                    val result = swapInBin(bin, left, aToB, totalFeeRate(id), feeOnInput = !(feeOnOutputWhenXtoY && aToB))
                     left = left.subtract(result.first)
                     out = out.add(result.second)
                 }
@@ -151,22 +153,46 @@ internal class MeteoraDlmmMath(
     }
 
     /**
-     * One bin of the program with the fee from the input (SDK 1.9.14 `swapExactInQuoteAtBin`, fee mode 0): the input
-     * used with its fee, and the output. The input fills the market making amount first, then the processed orders,
-     * then the open orders. If the input is larger than the bin can take, the bin uses only the part that fits.
+     * One bin of the program (SDK 1.9.14 `swapExactInQuoteAtBin`): the input used with its fee, and the output. With
+     * [feeOnInput] the fee comes from the input (fee mode 0, and fee mode 1 when Y is swapped for X); otherwise it
+     * comes from the output (fee mode 1 when X is swapped for Y, architecture.md 6.5). The input fills the market
+     * making amount first, then the processed orders, then the open orders. If the input is larger than the bin can
+     * take, the bin uses only the part that fits.
      */
     private fun swapInBin(
         bin: DlmmBin,
         amountIn: BigInteger,
         aToB: Boolean,
         feeRate: BigInteger,
+        feeOnInput: Boolean,
     ): Pair<BigInteger, BigInteger> {
+        if (!feeOnInput) {
+            val fill = fillAll(bin, amountIn, aToB)
+            val usedIn = if (fill.amountLeft.signum() == 0) amountIn else amountIn.subtract(fill.amountLeft)
+            // `getExcludedFeeAmount` on the output: the fee from the output, rounded up.
+            return usedIn to fill.amountOut.subtract(feeAmount(fill.amountOut, feeRate))
+        }
         // `getExcludedFeeAmount`: the fee from the input, rounded up.
-        val fee = amountIn.multiply(feeRate).add(FEE_PRECISION.subtract(BigInteger.ONE)).divide(FEE_PRECISION)
+        val excludedIn = amountIn.subtract(feeAmount(amountIn, feeRate))
+        val fill = fillAll(bin, excludedIn, aToB)
+        // If the input is not used up, the fee is taken again on the used part only (`getIncludedFeeAmount`).
+        return if (fill.amountLeft.signum() == 0) {
+            amountIn to fill.amountOut
+        } else {
+            includedFee(excludedIn.subtract(fill.amountLeft), feeRate) to fill.amountOut
+        }
+    }
+
+    /** Fills [amount] against the market making amount and the orders of one bin; the input used, left, and output. */
+    private fun fillAll(
+        bin: DlmmBin,
+        amount: BigInteger,
+        aToB: Boolean,
+    ): Fill {
         val marketMaking = if (aToB) bin.amountY else bin.amountX
         var usedIn = BigInteger.ZERO
         var out = BigInteger.ZERO
-        var left = amountIn.subtract(fee)
+        var left = amount
 
         val mmFill = fill(left, marketMaking, bin.price, aToB)
         usedIn = usedIn.add(mmFill.amountIn)
@@ -187,9 +213,14 @@ internal class MeteoraDlmmMath(
             }
         }
 
-        // If the input is not used up, the fee is taken again on the used part only (`getIncludedFeeAmount`).
-        return if (left.signum() == 0) amountIn to out else includedFee(usedIn, feeRate) to out
+        return Fill(usedIn, left, out)
     }
+
+    /** The fee on [amount] at [feeRate], rounded up (`getExcludedFeeAmount`). */
+    private fun feeAmount(
+        amount: BigInteger,
+        feeRate: BigInteger,
+    ): BigInteger = amount.multiply(feeRate).add(FEE_PRECISION.subtract(BigInteger.ONE)).divide(FEE_PRECISION)
 
     /** Fills [amount] against the [capacity] output of one bin: the input used and the output of the part that fits. */
     private fun fill(

@@ -82,7 +82,7 @@ class MeteoraDlmmAdapter(
 
     /**
      * Builds the pool. These are build failures: the account is not an `LbPair`; `function_type` (byte 35) is above 2;
-     * `collect_fee_mode` (byte 36) is not 0, the only value this adapter supports for now; `status` is not 0;
+     * `collect_fee_mode` (byte 36) is not 0 (fee from the input) or 1 ("only Y"); `status` is not 0;
      * `activation_type` is not 0 (slot) or 1 (seconds); the context has no slot for a slot type; the activation point
      * is not reached (architecture.md 6.5); the bin step is 0; the active bin is outside the bin arrays that the
      * bitmaps cover. The pair kind (architecture.md 6.5) decides whether the bins' order liquidity counts. The
@@ -102,10 +102,10 @@ class MeteoraDlmmAdapter(
                 ?: return BuildResult.Failed(
                     "The pair field function_type has the value ${pair.functionType}; known values are 0, 1, and 2.",
                 )
-        if (pair.collectFeeMode != COLLECT_FEE_MODE_INPUT_ONLY) {
+        if (pair.collectFeeMode != COLLECT_FEE_MODE_INPUT_ONLY && pair.collectFeeMode != COLLECT_FEE_MODE_ONLY_Y) {
             return BuildResult.Failed(
-                "The pair field collect_fee_mode has the value ${pair.collectFeeMode}; " +
-                    "this adapter supports only 0 (the fee from the input) for now.",
+                "The pair field collect_fee_mode has the value ${pair.collectFeeMode}; known values are 0 (fee from the " +
+                    "input) and 1 (only Y).",
             )
         }
         if (pair.status != PAIR_ENABLED) return BuildResult.Failed("The pair is disabled (status ${pair.status}).")
@@ -153,6 +153,7 @@ class MeteoraDlmmAdapter(
                 extensionState(static.address, accounts),
                 binArrays(static.address, accounts),
                 supportLimitOrder = kind == DlmmPairKind.LIMIT_ORDER,
+                feeOnOutputWhenXtoY = pair.collectFeeMode == COLLECT_FEE_MODE_ONLY_Y,
             )
         return BuildResult.Built(
             SolanaPool(
@@ -249,6 +250,7 @@ class MeteoraDlmmAdapter(
 
         private const val PAIR_ENABLED = 0
         private const val COLLECT_FEE_MODE_INPUT_ONLY = 0
+        private const val COLLECT_FEE_MODE_ONLY_Y = 1
         private const val ACTIVATION_BY_SLOT = 0
         private const val ACTIVATION_BY_TIME = 1
         private const val BASIS_POINT_MAX = 10_000L

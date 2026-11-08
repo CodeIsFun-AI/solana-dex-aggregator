@@ -32,7 +32,17 @@ class MeteoraDlmmSwapTest {
     private val bs10 = Fixture("sol-usdc-bs10", "BGm1tav58oGcsQJehL9WXBFXF7D27vZsKefj4xJKD5Y", (-38L..-32L).toList(), true)
     private val bs4 = Fixture("sol-usdc-bs4", "5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6", (-89L..-83L).toList(), false)
     private val bs2 = Fixture("extension-bs2", "HDhWhQCBrSh9xNWmNtsTi86eWj3yCoEiaRodjgNydo1b", (642L..648L).toList(), true)
+
+    /** A real mainnet pair whose `collect_fee_mode` is 1 ("only Y"), with its extension and live bin arrays. */
+    private val onlyY =
+        Fixture(
+            "fee-mode-1-bs30",
+            "8uwFMFCUDi61rgT1e6bUuDEfaUcN6roSoL7qHkp2NtHk",
+            listOf(-14L, -13L, -12L, -11L, -15L, -16L, -17L),
+            true,
+        )
     private val fixtures = listOf(bs10, bs4, bs2)
+    private val allFixtures = fixtures + onlyY
 
     private fun fixture(file: String): ByteArray {
         val text =
@@ -75,7 +85,8 @@ class MeteoraDlmmSwapTest {
         mintDataB: MintData = noFee,
         seconds: Long = 1_793_662_300L,
         slot: Long? = 464_681_250L,
-    ) = Instant.ofEpochSecond(seconds).let { BuildContext(5, it, it, noFee, mintDataB, slot) }
+        mintDataA: MintData = noFee,
+    ) = Instant.ofEpochSecond(seconds).let { BuildContext(5, it, it, mintDataA, mintDataB, slot) }
 
     private fun build(
         read: Read,
@@ -121,18 +132,34 @@ class MeteoraDlmmSwapTest {
 
     // ---- vectors ----
 
-    private fun isLiquidityMining(pool: String) = pool.endsWith(LIQUIDITY_MINING_SUFFIX)
+    /** The saved pair behind a vector's pool label: the chosen label, or a saved pair with byte 35 or 36 changed. */
+    private fun fixtureFor(pool: String): Fixture =
+        when {
+            pool == onlyY.name -> onlyY
+            pool.startsWith(bs10.name) -> bs10
+            pool.startsWith(bs4.name) -> bs4
+            pool.startsWith(bs2.name) -> bs2
+            else -> error("No saved pair for the vector pool $pool.")
+        }
 
-    /** The saved pair behind a vector's pool label; the liquidity mining label uses the bs10 pair with byte 35 = 1. */
-    private fun fixtureFor(pool: String): Fixture = if (isLiquidityMining(pool)) bs10 else fixtures.first { it.name == pool }
-
-    /** The pair account of a vector: the saved one, or the saved bs10 pair with byte 35 changed to 1. */
+    /**
+     * The pair account of a vector: the saved one, the saved bs10 pair with byte 35 changed to 1 (liquidity mining),
+     * or a saved pair with byte 36 changed to 1 (fee mode 1).
+     */
     private fun pairAccountFor(vector: Vector): SolanaAccount {
         val f = fixtureFor(vector.pool)
-        return if (isLiquidityMining(vector.pool)) {
-            changed(f) { it[DlmmLayout.PAIR_FUNCTION_TYPE] = FUNCTION_TYPE_LIQUIDITY_MINING.toByte() }
-        } else {
-            account("${f.name}-pair")
+        return when {
+            vector.pool.endsWith(LIQUIDITY_MINING_SUFFIX) -> {
+                changed(f) { it[DlmmLayout.PAIR_FUNCTION_TYPE] = FUNCTION_TYPE_LIQUIDITY_MINING.toByte() }
+            }
+
+            vector.pool.endsWith(FEE_MODE_ONLY_Y_SUFFIX) -> {
+                changed(f) { it[DlmmLayout.PAIR_COLLECT_FEE_MODE] = COLLECT_FEE_MODE_ONLY_Y.toByte() }
+            }
+
+            else -> {
+                account("${f.name}-pair")
+            }
         }
     }
 
@@ -157,6 +184,19 @@ class MeteoraDlmmSwapTest {
             val own = vectors.filter { it.pool == f.name }
             assertTrue(own.any { it.aToB } && own.any { !it.aToB }, f.name)
             assertTrue(own.any { it.expected == "NOT_ENOUGH" }, f.name)
+            assertEquals(3, own.map { it.timestamp }.toSet().size, f.name)
+        }
+        // the real fee mode 1 pair: both directions, three chain times, crossing bins, and the not enough case
+        val onlyYVectors = vectors.filter { it.pool == onlyY.name }
+        assertTrue(onlyYVectors.size >= 10)
+        assertTrue(onlyYVectors.any { it.aToB } && onlyYVectors.any { !it.aToB })
+        assertTrue(onlyYVectors.any { it.expected == "NOT_ENOUGH" })
+        assertEquals(3, onlyYVectors.map { it.timestamp }.toSet().size)
+        assertTrue(onlyYVectors.count { it.binsCrossed >= 2 } >= 2)
+        // the three saved pairs with byte 36 set to 1 also have vectors in both directions
+        for (f in fixtures) {
+            val own = vectors.filter { it.pool == "${f.name}$FEE_MODE_ONLY_Y_SUFFIX" }
+            assertTrue(own.any { it.aToB } && own.any { !it.aToB }, f.name)
             assertEquals(3, own.map { it.timestamp }.toSet().size, f.name)
         }
         assertTrue(vectors.count { it.binsCrossed >= 2 && it.aToB } >= 2)
@@ -194,8 +234,10 @@ class MeteoraDlmmSwapTest {
 
     private companion object {
         const val LIQUIDITY_MINING_SUFFIX = "-liquidity-mining"
+        const val FEE_MODE_ONLY_Y_SUFFIX = "-fee-mode-1"
         const val FUNCTION_TYPE_LIQUIDITY_MINING = 1
         const val FUNCTION_TYPE_LIMIT_ORDER = 2
+        const val COLLECT_FEE_MODE_ONLY_Y = 1
 
         /** The active bin of the bs10 pair: bin -2391 is bin 59 of bin array -35. */
         const val ACTIVE_BIN_OFFSET = 59
@@ -219,19 +261,25 @@ class MeteoraDlmmSwapTest {
 
     /**
      * The bs10 read with every bin's market making amount and order state set to zero, then one bin (the active one)
-     * with [open] of open order liquidity on the side that [askSide] names. With [pairFunctionType] the pair account
-     * gets that `function_type` byte; otherwise it is the saved pair.
+     * with [open] of order liquidity on the side that [askSide] names: an open order, or, with [processed], the
+     * remaining amount of processed orders. With [pairFunctionType] or [collectFeeMode] the pair account gets that
+     * byte; otherwise it is the saved pair.
      */
     private fun orderOnlyRead(
         askSide: Int,
         open: Long = 1_000_000_000L,
         pairFunctionType: Int? = null,
+        collectFeeMode: Int? = null,
+        processed: Boolean = false,
     ): Read {
         val poolAccount =
-            if (pairFunctionType == null) {
+            if (pairFunctionType == null && collectFeeMode == null) {
                 account("${bs10.name}-pair")
             } else {
-                changed(bs10) { it[DlmmLayout.PAIR_FUNCTION_TYPE] = pairFunctionType.toByte() }
+                changed(bs10) {
+                    if (pairFunctionType != null) it[DlmmLayout.PAIR_FUNCTION_TYPE] = pairFunctionType.toByte()
+                    if (collectFeeMode != null) it[DlmmLayout.PAIR_COLLECT_FEE_MODE] = collectFeeMode.toByte()
+                }
             }
         val read = read(bs10, poolAccount)
         for (account in read.accounts.values) {
@@ -247,7 +295,8 @@ class MeteoraDlmmSwapTest {
         }
         val active = read.accounts.getValue(DlmmBinArrays.binArrayAddress(read.static.address, ACTIVE_ARRAY_INDEX))!!
         val base = DlmmLayout.ARRAY_BINS + ACTIVE_BIN_OFFSET * DlmmLayout.BIN_SIZE
-        putU64(active.data, base + DlmmLayout.BIN_OPEN_ORDER_AMOUNT, open)
+        val field = if (processed) DlmmLayout.BIN_PROCESSED_ORDER_REMAINING_AMOUNT else DlmmLayout.BIN_OPEN_ORDER_AMOUNT
+        putU64(active.data, base + field, open)
         active.data[base + DlmmLayout.BIN_LIMIT_ORDER_ASK_SIDE] = askSide.toByte()
         return read
     }
@@ -266,6 +315,48 @@ class MeteoraDlmmSwapTest {
         assertTrue(bToA.amountOut.signum() > 0)
         val bid = built(orderOnlyRead(askSide = 0))
         assertEquals(QuoteResult.NotEnoughLiquidity, bid.quote(bid.tokenB, reverseIn))
+    }
+
+    @Test
+    fun `F-13 AC 1 fee mode 1 X to Y takes the fee from the output of processed orders`() {
+        val pool = built(orderOnlyRead(askSide = 0, collectFeeMode = COLLECT_FEE_MODE_ONLY_Y, processed = true))
+        val filled = assertIs<QuoteResult.Filled>(quoteAtoB(pool, 2_000_000_000L))
+        // The expected output of `swapQuote` of @meteora-ag/dlmm 1.9.14 on the same accounts at chain time 1,793,662,300.
+        assertEquals(BigInteger("183111573"), filled.amountOut)
+        // The same bin with fee mode 0 (fee from the input) gives another output.
+        val inputFee = assertIs<QuoteResult.Filled>(quoteAtoB(built(orderOnlyRead(askSide = 0, processed = true)), 2_000_000_000L))
+        assertTrue(inputFee.amountOut != filled.amountOut)
+    }
+
+    @Test
+    fun `fee mode 1 takes the fee from the output only when X is swapped for Y`() {
+        val amount = BigInteger.valueOf(1_000_000_000L)
+        val mode0 = built(read(bs10))
+        val mode1 = built(read(bs10, changed(bs10) { it[DlmmLayout.PAIR_COLLECT_FEE_MODE] = COLLECT_FEE_MODE_ONLY_Y.toByte() }))
+        val a0 = assertIs<QuoteResult.Filled>(mode0.quote(mode0.tokenA, amount)).amountOut
+        val a1 = assertIs<QuoteResult.Filled>(mode1.quote(mode1.tokenA, amount)).amountOut
+        assertTrue(a0 != a1, "X to Y takes the fee from the output, so the output changes")
+        // Y to X takes the fee from the input in both modes, so the output is exactly the same.
+        val b0 = assertIs<QuoteResult.Filled>(mode0.quote(mode0.tokenB, amount)).amountOut
+        val b1 = assertIs<QuoteResult.Filled>(mode1.quote(mode1.tokenB, amount)).amountOut
+        assertEquals(b0, b1)
+    }
+
+    @Test
+    fun `F-13 AC 8 with fee mode 1 the output transfer fee comes after the DEX fee`() {
+        val fee = TransferFee(BigInteger.ZERO, BigInteger.valueOf(1_000_000_000_000_000L), 100) // 1 %
+        val mintA = MintData(6, TransferFeeConfig(fee, fee), null)
+        // Y to X: the output is token X (mint A), and the pair has fee mode 1.
+        val v =
+            vectors().first {
+                it.pool == onlyY.name && !it.aToB && it.expected != "NOT_ENOUGH" && BigInteger(it.expected).signum() > 0
+            }
+        val plain = built(read(onlyY), context(seconds = v.timestamp))
+        val withFee = built(read(onlyY), context(seconds = v.timestamp, mintDataA = mintA))
+        val gross = BigInteger(v.expected)
+        val expectedFee = (gross + BigInteger.valueOf(99)) / BigInteger.valueOf(100)
+        assertEquals(QuoteResult.Filled(gross), plain.quote(plain.tokenB, v.amountIn))
+        assertEquals(QuoteResult.Filled(gross - expectedFee), withFee.quote(withFee.tokenB, v.amountIn))
     }
 
     @Test
@@ -332,18 +423,19 @@ class MeteoraDlmmSwapTest {
         }
         val badType = assertIs<BuildResult.Failed>(build(functionType = 3))
         assertTrue("function_type" in badType.reason && "3" in badType.reason, badType.reason)
-        // fee mode 1 ("only Y") is a build failure until the next task; 2 is not a known value
-        for (feeMode in 1..2) {
-            val failed = assertIs<BuildResult.Failed>(build(feeMode = feeMode), "collect_fee_mode $feeMode")
-            assertTrue("collect_fee_mode" in failed.reason && "$feeMode" in failed.reason, failed.reason)
+        // 0 (fee from the input) and 1 ("only Y") are built; 2 is not a known value
+        for (feeMode in 0..1) {
+            assertIs<BuildResult.Built>(build(feeMode = feeMode), "collect_fee_mode $feeMode")
         }
+        val badMode = assertIs<BuildResult.Failed>(build(feeMode = 2))
+        assertTrue("collect_fee_mode" in badMode.reason && "2" in badMode.reason, badMode.reason)
     }
 
     // ---- not enough liquidity and bitmap safety ----
 
     @Test
     fun `F-13 AC 9 an input larger than the read bin arrays can take gives NotEnoughLiquidity`() {
-        for (f in fixtures) {
+        for (f in allFixtures) {
             val pool = built(read(f))
             assertEquals(QuoteResult.NotEnoughLiquidity, pool.quote(pool.tokenB, BigInteger.TEN.pow(30)), f.name)
             assertEquals(QuoteResult.NotEnoughLiquidity, pool.quote(pool.tokenA, BigInteger.TEN.pow(30)), f.name)
@@ -438,7 +530,7 @@ class MeteoraDlmmSwapTest {
 
     @Test
     fun `F-11 AC 1 a pool is built from the real accounts`() {
-        for (f in fixtures) {
+        for (f in allFixtures) {
             val pool = built(read(f))
             assertEquals("Meteora DLMM", pool.dex)
             assertEquals(f.address, pool.id.address)
