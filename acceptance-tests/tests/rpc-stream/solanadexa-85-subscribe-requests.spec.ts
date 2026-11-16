@@ -20,7 +20,7 @@ const FAKE_TARGET = 'test-support/fake-rpc/src/test/kotlin/dexagg/testsupport/fa
 const FAKE_CLASS = 'dexagg.testsupport.fakerpc.qa085.Qa085StreamRequestsIntegrationTest'
 
 const SESSION_SCENARIOS: Array<[string, string]> = [
-  ['Q-085-1', 'the session sends one programSubscribe per program with encoding, commitment and the filters as given, and one slotSubscribe'],
+  ['Q-085-1', 'the session sends one programSubscribe per program with the given filters and one slotSubscribe'],
   ['Q-085-2', 'the exact request check fails when encoding or commitment is removed or a filter value changes'],
 ]
 

@@ -63,7 +63,7 @@ class Qa085SubscribeRequestsIntegrationTest {
     // ---------- Q-085-1 ----------
 
     @Test
-    fun `Q-085-1 the session sends one programSubscribe per program with encoding, commitment and the filters as given, and one slotSubscribe`() {
+    fun `Q-085-1 the session sends one programSubscribe per program with the given filters and one slotSubscribe`() {
         checkSubscribeRequests(openSessionWithTwoPrograms())
     }
 
@@ -160,7 +160,11 @@ class Qa085SubscribeRequestsIntegrationTest {
         assertEquals(expectedFilters, config.get("filters"), "the filters as given: $config")
     }
 
-    private fun programOf(request: StreamRequest): String? = request.params?.get(0)?.takeIf { it.isString }?.stringValue()
+    private fun programOf(request: StreamRequest): String? =
+        request.params
+            ?.get(0)
+            ?.takeIf { it.isString }
+            ?.stringValue()
 
     private fun copy(requests: List<StreamRequest>): MutableList<StreamRequest> =
         requests.map { StreamRequest(it.method, it.params?.deepCopy()) }.toMutableList()
@@ -197,7 +201,8 @@ class Qa085SubscribeRequestsIntegrationTest {
         assertTrue(failure.message?.isNotBlank() == true, "the failure of '$what' must say what is wrong: ${failure.message}")
     }
 
-    private fun describe(requests: List<StreamRequest>): String = requests.joinToString(prefix = "[", postfix = "]") { "${it.method}${it.params}" }
+    private fun describe(requests: List<StreamRequest>): String =
+        requests.joinToString(prefix = "[", postfix = "]") { "${it.method}${it.params}" }
 
     private fun awaitCondition(
         what: String,
