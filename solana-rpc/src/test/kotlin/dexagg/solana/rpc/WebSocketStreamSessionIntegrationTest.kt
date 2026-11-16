@@ -1,5 +1,6 @@
 package dexagg.solana.rpc
 
+import ch.qos.logback.classic.Level
 import dexagg.testsupport.fakerpc.FakeAccount
 import dexagg.testsupport.fakerpc.FakeRpcServer
 import dexagg.testsupport.fakerpc.StreamMode
@@ -299,6 +300,63 @@ class WebSocketStreamSessionIntegrationTest {
     fun `an unusable ws-url is refused at construction`() {
         assertFailsWith<IllegalArgumentException> { WebSocketStreamSession("p", URI.create("http://127.0.0.1/"), clock, silenceLimit) }
         assertNotNull(session())
+    }
+
+    @Test
+    fun `the WARN line for an unreadable message names the provider`() {
+        val session = session()
+        openAndConfirm(session)
+        LogCapture.of(WebSocketStreamSession::class.java).use { logs ->
+            session.Receiver(emptyList()).onText(stubSocket(), "not json", true)
+            assertTrue(
+                logs.lines.any { it.level == Level.WARN && it.text.contains("test-provider") && it.text.contains("skipped") },
+                "the WARN line that names the provider is missing: ${logs.texts}",
+            )
+        }
+    }
+
+    @Test
+    fun `no log line of the session holds the ws-url, its host and port, or a key in it`() {
+        // The path and the query look like an API key, so a line that holds the ws-url is easy to spot.
+        val url = URI.create(server.wsUrl.toString() + "?api-key=TEST-SECRET")
+        val port = url.port.toString()
+        LogCapture.of(WebSocketStreamSession::class.java).use { logs ->
+            // A handshake that is refused.
+            server.streamMode = StreamMode.CLOSED
+            val refused = session(url)
+            refused.open(listOf(ProgramSubscription(program)), events::add)
+            assertEquals(StreamClosedReason.REFUSED, assertIs<StreamEvent.Closed>(next()).reason)
+
+            // The server closes the stream.
+            server.streamMode = StreamMode.UP
+            val closedByServer = session(url)
+            openAndConfirm(closedByServer)
+            server.streamMode = StreamMode.CLOSED
+            assertEquals(StreamClosedReason.SERVER_CLOSED, assertIs<StreamEvent.Closed>(next()).reason)
+
+            // A message that cannot be read.
+            closedByServer.Receiver(emptyList()).onText(stubSocket(), "not json", true)
+
+            // A subscription that is not confirmed.
+            server.streamMode = StreamMode.UP
+            val unconfirmed = session(url)
+            unconfirmed.open(listOf(ProgramSubscription("not-an-address")), events::add)
+            assertEquals("slot", assertIs<StreamEvent.Subscribed>(next()).target)
+            awaitCondition("the WARN line for the subscription that was not confirmed") {
+                logs.texts.any { it.contains("was not confirmed") }
+            }
+
+            // close()
+            unconfirmed.close()
+            assertEquals(StreamClosedReason.CLOSED_BY_CLIENT, assertIs<StreamEvent.Closed>(next()).reason)
+
+            assertTrue(logs.texts.isNotEmpty(), "no log line was captured")
+            assertTrue(logs.texts.none { it.contains(url.toString()) }, "a line holds the ws-url: ${logs.texts}")
+            assertTrue(logs.texts.none { it.contains("127.0.0.1") }, "a line holds the host: ${logs.texts}")
+            assertTrue(logs.texts.none { it.contains(port) }, "a line holds the port: ${logs.texts}")
+            assertTrue(logs.texts.none { it.contains("TEST-SECRET") }, "a line holds the key: ${logs.texts}")
+            assertTrue(logs.texts.none { it.contains("api-key") }, "a line holds the key name: ${logs.texts}")
+        }
     }
 
     /** A WebSocket that accepts `request` and does nothing else. */
