@@ -8,8 +8,7 @@ import dexagg.solana.dex.pool.SolanaAccount
 import dexagg.solana.indexer.registry.PoolRegistry
 import dexagg.solana.indexer.store.IndexStateKeys
 import dexagg.solana.indexer.store.IndexStore
-import dexagg.solana.indexer.store.IndexStoreException
-import dexagg.solana.indexer.store.StoredPool
+import dexagg.solana.indexer.store.Saver
 import dexagg.solana.rpc.Account
 import dexagg.solana.rpc.AccountFilter
 import dexagg.solana.rpc.DataSlice
@@ -50,19 +49,22 @@ data class DiscoveryResult(
  * Discovery (architecture.md 7.3, steps 1 to 4, and the new pools of the stream).
  *
  * A round scans every DEX once with `getProgramAccounts` (the adapter's filter and slice), one after the other, and
- * adds each new pool to the registry and to the [IndexStore]. When all scans of the round are complete, the pools that
- * no scan saw are removed and `last_discovery_at` is saved. If a scan fails, nothing is removed, and only that DEX is
- * scanned again after [retryDelay]; the round ends when the last scan works. New pools go to [newPoolListener].
+ * adds each new pool to the registry. When all scans of the round are complete, the pools that no scan saw are removed
+ * and `last_discovery_at` is noted. If a scan fails, nothing is removed, and only that DEX is scanned again after
+ * [retryDelay]; the round ends when the last scan works. New pools go to [newPoolListener].
+ *
+ * Every change of the saved data is only noted to the [saver] (architecture.md 7.10, ADR-019): the new pools, the
+ * removed pools, and `last_discovery_at`. The [store] is read once, at start, to plan the first round.
  *
  * [start] runs a round at the start (or when `last_discovery_at` says it is due) and then every [discoveryInterval],
- * on one own thread; [stop] ends it. A save error is logged at `ERROR`; discovery goes on with its memory data and
- * saves the lost pools again with the next save.
+ * on one own thread; [stop] ends it.
  */
 class DiscoveryService(
     private val rpc: SolanaRpc,
     private val adapters: List<DexAdapter>,
     private val registry: PoolRegistry,
     private val store: IndexStore,
+    private val saver: Saver,
     private val clock: Clock,
     private val discoveryInterval: Duration,
     private val newPoolListener: NewPoolListener = NewPoolListener.NONE,
@@ -72,8 +74,6 @@ class DiscoveryService(
     private val roundLock = Any()
     private val adaptersByProgram: Map<String, DexAdapter> = adapters.associateBy { it.programId.toBase58() }
     private val pendingScans = LinkedHashSet<DexAdapter>()
-    private val unsaved = ArrayDeque<StoredPool>()
-    private val unsavedLock = Any()
     private var executor: ScheduledExecutorService? = null
     private var retryFuture: ScheduledFuture<*>? = null
 
@@ -279,35 +279,15 @@ class DiscoveryService(
         }
 
     private fun save(keys: List<PoolKeys>) {
-        val stored = keys.map { StoredPool(it.address, it.dex, it.mintA, it.mintB, it.vaultA, it.vaultB) }
-        synchronized(unsavedLock) {
-            val all = ArrayList<StoredPool>(unsaved.size + stored.size)
-            all.addAll(unsaved)
-            all.addAll(stored)
-            try {
-                store.savePools(all)
-                unsaved.clear()
-            } catch (e: IndexStoreException) {
-                log.error("New pools could not be saved; the next save tries again: {}", e.message)
-                stored.forEach { if (unsaved.size < MAX_UNSAVED) unsaved.addLast(it) }
-            }
-        }
+        saver.noteNewPools(keys.map { it.address })
     }
 
     private fun removeFromStore(removed: List<Pubkey>) {
-        try {
-            removed.chunked(IndexStore.MAX_BATCH).forEach { store.removePools(it) }
-        } catch (e: IndexStoreException) {
-            log.error("Removed pools could not be deleted from the saved data: {}", e.message)
-        }
+        saver.noteRemovedPools(removed)
     }
 
     private fun saveLastDiscovery() {
-        try {
-            store.setState(IndexStateKeys.LAST_DISCOVERY_AT, clock.instant().toString())
-        } catch (e: IndexStoreException) {
-            log.error("The time of the last discovery could not be saved: {}", e.message)
-        }
+        saver.noteState(IndexStateKeys.LAST_DISCOVERY_AT, clock.instant().toString())
     }
 
     private fun notifyListener(pools: List<PoolKeys>) {
@@ -320,6 +300,5 @@ class DiscoveryService(
 
     private companion object {
         const val STOP_WAIT_SECONDS = 5L
-        const val MAX_UNSAVED = 100_000
     }
 }

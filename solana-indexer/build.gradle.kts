@@ -13,6 +13,8 @@ dependencies {
     implementation(libs.slf4j.api)
 
     testImplementation(project(":test-support:fake-rpc"))
+    // ADR-018: Logback on the test classpath only, so the saver's log lines can be checked.
+    testImplementation(libs.logback.classic)
 }
 
 // SOLANADEXA-65: the memory test puts 1.5 million pools in the registry and measures the heap.

@@ -2,8 +2,7 @@ package dexagg.solana.indexer.price
 
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.indexer.registry.PoolRegistry
-import dexagg.solana.indexer.store.IndexStore
-import dexagg.solana.indexer.store.IndexStoreException
+import dexagg.solana.indexer.store.Saver
 import org.slf4j.LoggerFactory
 import java.math.BigDecimal
 import java.time.Clock
@@ -39,14 +38,15 @@ data class PriceRunResult(
 
 /**
  * Computes prices, liquidity, and the indexed set every [priceInterval] (architecture.md 7.4), from the registry
- * only, with no RPC call. A run sets the indexed flag of the pools that join or leave, in the registry and in the
- * saved data, and tells [listener]. Prices stay inside this class: nothing public gives a price (FX-5).
+ * only, with no RPC call. A run sets the indexed flag of the pools that join or leave, in the registry, and notes the
+ * change to the [saver] (architecture.md 7.10, ADR-019); it writes nothing to the saved data itself. It tells
+ * [listener] the same change. Prices stay inside this class: nothing public gives a price (FX-5).
  *
  * [start] runs once at once and then every [priceInterval], on one own thread; [stop] ends it.
  */
 class PriceRunner(
     private val registry: PoolRegistry,
-    private val store: IndexStore,
+    private val saver: Saver,
     private val clock: Clock,
     private val anchorMints: Set<Pubkey>,
     private val liquidityLimitUsd: BigDecimal,
@@ -76,8 +76,8 @@ class PriceRunner(
             val result = book.compute()
             result.joined.forEach { registry.setIndexed(it, true) }
             result.left.forEach { registry.setIndexed(it, false) }
-            saveFlags(result.joined, true)
-            saveFlags(result.left, false)
+            saver.noteIndexedFlags(result.joined)
+            saver.noteIndexedFlags(result.left)
             logCount(result.indexedCount)
             if (result.joined.isNotEmpty() || result.left.isNotEmpty()) notifyListener(result.joined, result.left)
             lastRunAt = clock.instant()
@@ -108,17 +108,6 @@ class PriceRunner(
             runOnce()
         } catch (e: Exception) {
             log.error("A price run failed: {}", e.toString())
-        }
-    }
-
-    private fun saveFlags(
-        pools: List<Pubkey>,
-        indexed: Boolean,
-    ) {
-        try {
-            pools.chunked(IndexStore.MAX_BATCH).forEach { store.setIndexed(it, indexed) }
-        } catch (e: IndexStoreException) {
-            log.error("The indexed flag of {} pools could not be saved: {}", pools.size, e.message)
         }
     }
 

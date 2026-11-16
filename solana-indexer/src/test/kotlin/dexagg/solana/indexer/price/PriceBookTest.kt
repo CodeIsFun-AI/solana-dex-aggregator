@@ -5,6 +5,7 @@ import dexagg.solana.dex.pool.PoolKeys
 import dexagg.solana.dex.pool.PriceFraction
 import dexagg.solana.indexer.registry.PoolRegistry
 import dexagg.solana.indexer.store.InMemoryIndexStore
+import dexagg.solana.indexer.store.Saver
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -166,15 +167,17 @@ class PriceBookTest {
     }
 
     @Test
-    fun `runner saves the changes, tells the listener, and uses the clock`() {
+    fun `runner notes the changes to the saver, tells the listener, and uses the clock`() {
         val p = pool(usdc, key(70), 20_000, 5, 6, 6)
         val store = InMemoryIndexStore()
         val clock = Clock.fixed(Instant.parse("2026-11-03T10:00:00Z"), ZoneOffset.UTC)
+        val saver = Saver(registry, store, clock)
+        saver.noteNewPools(listOf(p))
         var told: Pair<List<Pubkey>, List<Pubkey>>? = null
         val runner =
             PriceRunner(
                 registry,
-                store,
+                saver,
                 clock,
                 setOf(usdc, usdt),
                 BigDecimal(10_000),
@@ -187,6 +190,10 @@ class PriceBookTest {
         assertEquals(listOf(p), result.joined)
         assertEquals(listOf(p) to emptyList(), told)
         assertTrue(registry.get(p)!!.indexed)
+        assertTrue(saver.flush())
+        val saved = mutableListOf<dexagg.solana.indexer.store.StoredPool>()
+        store.loadPools { saved.add(it) }
+        assertTrue(saved.single { it.address == p }.indexed)
         assertEquals(clock.instant(), runner.lastRunAt)
         // Second run: no change, no call.
         told = null
