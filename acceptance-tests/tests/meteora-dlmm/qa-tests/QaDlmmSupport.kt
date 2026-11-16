@@ -1,6 +1,6 @@
 package dexagg.solana.dex.meteora.dlmm.qasupport
 
-// Shared support for QA's acceptance tests of Meteora DLMM (SOLANADEXA-54 and SOLANADEXA-100).
+// Shared support for QA's acceptance tests of Meteora DLMM (SOLANADEXA-54, SOLANADEXA-100, and SOLANADEXA-101).
 // It loads the saved real mainnet accounts, drives the product only through its public API, and holds QA's own
 // exact-input swap of the DLMM program as `@meteora-ag/dlmm` 1.9.14 models it (`swapQuote`, `swapExactInQuoteAtBin`,
 // `getExactInFillAmountResult`, `getLimitOrderAmountsBySwapDirection`, `getBinMaxAmountOut`), written in BigInteger
@@ -32,7 +32,11 @@ class Fx(val name: String, val address: String, val arrays: List<Long>)
 val BS10 = Fx("sol-usdc-bs10", "BGm1tav58oGcsQJehL9WXBFXF7D27vZsKefj4xJKD5Y", (-38L..-32L).toList())
 val BS4 = Fx("sol-usdc-bs4", "5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6", (-89L..-83L).toList())
 val BS2 = Fx("extension-bs2", "HDhWhQCBrSh9xNWmNtsTi86eWj3yCoEiaRodjgNydo1b", (642L..648L).toList())
+
+/** A real mainnet pair whose pair byte 36 is already 1 (SOLANADEXA-101): bin arrays -17 to -11. */
+val FEE1 = Fx("fee-mode-1-bs30", "8uwFMFCUDi61rgT1e6bUuDEfaUcN6roSoL7qHkp2NtHk", (-17L..-11L).toList())
 val ALL = listOf(BS10, BS4, BS2)
+val FEE_MODE_1 = listOf(BS10, BS4, BS2, FEE1)
 
 /** A saved account: its comment header and its bytes. */
 class Saved(val header: String, val bytes: ByteArray) {
@@ -72,6 +76,12 @@ fun acc(bytes: ByteArray) = SolanaAccount(PROGRAM, bytes)
 
 /** The same saved pair with pair byte 35 set to 1: a liquidity mining pair (research SOLANADEXA-80 section 1.2). */
 fun liquidityMiningPair(pair: ByteArray): ByteArray = pair.copyOf().also { it[35] = 1 }
+
+/** The same saved pair with pair byte 36 set to 1: fee mode 1 ("only Y", research SOLANADEXA-80 section 1.2). */
+fun feeMode1Pair(pair: ByteArray): ByteArray = pair.copyOf().also { it[36] = 1 }
+
+/** The same saved pair with pair byte 36 back to 0: fee mode 0, for the comparison with fee mode 1. */
+fun feeMode0Pair(pair: ByteArray): ByteArray = pair.copyOf().also { it[36] = 0 }
 
 /** The same saved pair with pair byte 35 = 0 and a reward 0 mint: a liquidity mining pair by its reward mint. */
 fun rewardMiningPair(pair: ByteArray): ByteArray =
@@ -189,12 +199,19 @@ fun supportLimitOrder(pair: ByteArray): Boolean {
     }
 }
 
-/** The fee mode; only 0 (fee from the input) is in the saved pairs. */
-fun feeOnInput(pair: ByteArray): Boolean {
-    val mode = pair[36].toInt() and 0xff
-    if (mode != 0) fail("pair byte 36 has the value $mode; QA's reference supports only 0")
-    return true
-}
+/**
+ * True when the fee of this direction comes from the input (SDK 1.9.14 `getFeeMode`): always with fee mode 0; with fee
+ * mode 1 ("only Y") only when Y is swapped for X, because X to Y takes the fee from the output (architecture.md 6.5).
+ */
+fun feeOnInput(
+    pair: ByteArray,
+    swapForY: Boolean,
+): Boolean =
+    when (pair[36].toInt() and 0xff) {
+        0 -> true
+        1 -> !swapForY
+        else -> fail("pair byte 36 has the value ${pair[36].toInt() and 0xff}; known values are 0 and 1")
+    }
 
 /** QA's own exact-input swap of the DLMM program, as SDK 1.9.14 `swapQuote` models it, on the raw bytes. */
 fun reference(
@@ -230,7 +247,7 @@ fun reference(
     }
 
     val limitOrder = supportLimitOrder(p)
-    val feeIn = feeOnInput(p)
+    val feeIn = feeOnInput(p, aToB)
     var left = amountIn
     var out = BigInteger.ZERO
     val touched = mutableListOf<Int>()
@@ -265,7 +282,11 @@ fun reference(
             val r = rate()
             val excluded = if (feeIn) left.subtract(ceilDiv(left.multiply(r), FEE_PRECISION)) else left
             val fill = fillSegments(excluded, listOf(marketMaking, processed, open), price, aToB)
-            out = out.add(fill.out)
+            // With the fee on the output, the bin takes it from its whole output (`getExcludedFeeAmount`, rounded up).
+            out =
+                out.add(
+                    if (feeIn) fill.out else fill.out.subtract(ceilDiv(fill.out.multiply(r), FEE_PRECISION)),
+                )
             val usedIn =
                 if (fill.left.signum() != 0) {
                     if (feeIn) includedFee(fill.used, r) else fill.used
@@ -364,6 +385,23 @@ fun ceilDiv(
 
 fun World.refArrays(without: Set<Long> = emptySet()): Map<Long, ByteArray> =
     arrays.filterKeys { it !in without }.mapValues { it.value.bytes }
+
+/** The world of each pool label in the committed vectors file (SOLANADEXA-101). */
+fun vectorWorlds(): Map<String, World> {
+    val bs10 = World(BS10)
+    val bs4 = World(BS4)
+    val bs2 = World(BS2)
+    return linkedMapOf(
+        "sol-usdc-bs10" to bs10,
+        "sol-usdc-bs4" to bs4,
+        "extension-bs2" to bs2,
+        "sol-usdc-bs10-liquidity-mining" to World(BS10, liquidityMiningPair(bs10.pair)),
+        "sol-usdc-bs10-fee-mode-1" to World(BS10, feeMode1Pair(bs10.pair)),
+        "sol-usdc-bs4-fee-mode-1" to World(BS4, feeMode1Pair(bs4.pair)),
+        "extension-bs2-fee-mode-1" to World(BS2, feeMode1Pair(bs2.pair)),
+        "fee-mode-1-bs30" to World(FEE1),
+    )
+}
 
 fun ladder(): List<BigInteger> = (0..16).flatMap { e -> listOf(bi(1), bi(3)).map { it.multiply(bi(10).pow(e)) } }
 

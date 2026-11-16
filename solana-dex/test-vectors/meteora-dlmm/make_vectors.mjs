@@ -34,8 +34,9 @@ const plainMint = { tlvData: Buffer.alloc(0) }; // no transfer fee; the transfer
 const clock = { epoch: new BN(5) };
 
 // Offsets (seconds) from the last update time of the pair: inside the filter period, inside the decay period, after it.
-// `label` is the pool column; `functionType`, when set, overwrites pair byte 35 before decoding (a saved pair with the
-// byte changed, as in research SOLANADEXA-80 section 1.2), so the SDK reads the bins as a liquidity mining pair.
+// `label` is the pool column; `functionType` or `collectFeeMode`, when set, overwrites pair byte 35 or byte 36 before
+// decoding (a saved pair with the byte changed, as in research SOLANADEXA-80 section 1.2), so the SDK reads the bins as
+// a liquidity mining pair or the pair as fee mode 1. The last entry is a real mainnet pair whose byte 36 is 1.
 const PAIRS = [
   { name: "sol-usdc-bs10", label: "sol-usdc-bs10", address: "BGm1tav58oGcsQJehL9WXBFXF7D27vZsKefj4xJKD5Y", offsets: [0, 100, 1000] },
   { name: "sol-usdc-bs4", label: "sol-usdc-bs4", address: "5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6", offsets: [0, 100, 1000] },
@@ -47,6 +48,33 @@ const PAIRS = [
     offsets: [0, 100, 1000],
     functionType: 1,
   },
+  {
+    name: "sol-usdc-bs10",
+    label: "sol-usdc-bs10-fee-mode-1",
+    address: "BGm1tav58oGcsQJehL9WXBFXF7D27vZsKefj4xJKD5Y",
+    offsets: [0, 100, 1000],
+    collectFeeMode: 1,
+  },
+  {
+    name: "sol-usdc-bs4",
+    label: "sol-usdc-bs4-fee-mode-1",
+    address: "5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6",
+    offsets: [0, 100, 1000],
+    collectFeeMode: 1,
+  },
+  {
+    name: "extension-bs2",
+    label: "extension-bs2-fee-mode-1",
+    address: "HDhWhQCBrSh9xNWmNtsTi86eWj3yCoEiaRodjgNydo1b",
+    offsets: [0, 60, 500],
+    collectFeeMode: 1,
+  },
+  {
+    name: "fee-mode-1-bs30",
+    label: "fee-mode-1-bs30",
+    address: "8uwFMFCUDi61rgT1e6bUuDEfaUcN6roSoL7qHkp2NtHk",
+    offsets: [0, 100, 1000],
+  },
 ];
 const AMOUNTS_A_TO_B = [1n, 1000n, 1_000_000n, 1_000_000_000n, 100_000_000_000n, 3_000_000_000_000n, 5_000_000_000_000n, 100_000_000_000_000n];
 const AMOUNTS_B_TO_A = [1n, 1000n, 1_000_000n, 1_000_000_000n, 100_000_000_000n, 300_000_000_000n, 1_000_000_000_000n, 3_000_000_000_000n];
@@ -56,6 +84,7 @@ for (const pair of PAIRS) {
   const address = new PublicKey(pair.address);
   const pairBytes = fixture(`${pair.name}-pair`);
   if (pair.functionType !== undefined) pairBytes[35] = pair.functionType;
+  if (pair.collectFeeMode !== undefined) pairBytes[36] = pair.collectFeeMode;
   const lbPair = program.coder.accounts.decode("lbPair", pairBytes);
   const extensionFile = `${pair.name}-extension`;
   const hasExtension = readdirSync(FIXTURES).includes(`meteora-dlmm-${extensionFile}.b64`);

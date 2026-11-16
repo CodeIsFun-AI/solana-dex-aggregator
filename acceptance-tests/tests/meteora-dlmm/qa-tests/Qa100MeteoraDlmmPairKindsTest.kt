@@ -19,8 +19,6 @@ import dexagg.solana.dex.meteora.dlmm.DlmmPairKind
 import dexagg.solana.dex.meteora.dlmm.MeteoraDlmmAdapter
 import dexagg.solana.dex.meteora.dlmm.qasupport.ALL
 import dexagg.solana.dex.meteora.dlmm.qasupport.BS10
-import dexagg.solana.dex.meteora.dlmm.qasupport.BS2
-import dexagg.solana.dex.meteora.dlmm.qasupport.BS4
 import dexagg.solana.dex.meteora.dlmm.qasupport.World
 import dexagg.solana.dex.meteora.dlmm.qasupport.acc
 import dexagg.solana.dex.meteora.dlmm.qasupport.bi
@@ -32,6 +30,7 @@ import dexagg.solana.dex.meteora.dlmm.qasupport.refArrays
 import dexagg.solana.dex.meteora.dlmm.qasupport.reference
 import dexagg.solana.dex.meteora.dlmm.qasupport.rewardMiningPair
 import dexagg.solana.dex.meteora.dlmm.qasupport.saved
+import dexagg.solana.dex.meteora.dlmm.qasupport.vectorWorlds
 import dexagg.solana.dex.meteora.dlmm.qasupport.writeU64
 import dexagg.solana.dex.pool.BuildResult
 import dexagg.solana.dex.pool.SolanaPool
@@ -50,7 +49,7 @@ class Qa100MeteoraDlmmPairKindsTest {
     @Test
     fun `Q-100-1 F-13 AC 1 every row of the SDK 1-9-14 vectors gives exactly the expected output`() {
         val lines = vectors()
-        val worlds = worlds()
+        val worlds = vectorWorlds()
         val pools = mutableMapOf<Pair<String, Long>, SolanaPool>()
         var checked = 0
         val labels = mutableSetOf<String>()
@@ -70,15 +69,20 @@ class Qa100MeteoraDlmmPairKindsTest {
             }
             checked++
         }
-        assertEquals(setOf(LIMIT_ORDER_POOL, MINTING_POOL, "sol-usdc-bs4", "extension-bs2"), labels)
-        assertTrue(checked >= 192, "the 1.9.14 vectors hold four pools of 48 rows: $checked")
+        // Since SOLANADEXA-101 the file also has fee mode 1 vectors for the three saved pairs and a real fee mode 1 pair.
+        assertEquals(
+            setOf(LIMIT_ORDER_POOL, MINTING_POOL, "sol-usdc-bs4", "extension-bs2") +
+                setOf("sol-usdc-bs10-fee-mode-1", "sol-usdc-bs4-fee-mode-1", "extension-bs2-fee-mode-1", "fee-mode-1-bs30"),
+            labels,
+        )
+        assertTrue(checked >= 384, "the 1.9.14 vectors hold eight pools of 48 rows: $checked")
         assertEquals(48, lines.drop(1).count { it.startsWith("$MINTING_POOL,") })
     }
 
     @Test
     fun `Q-100-2 F-13 AC 1 QA reference swap of the SDK 1-9-14 program agrees with every vector row`() {
         val lines = vectors()
-        val worlds = worlds()
+        val worlds = vectorWorlds()
         for (line in lines.drop(1).filter { it.isNotBlank() }) {
             val c = line.split(",")
             val w = worlds.getValue(c[0])
@@ -149,7 +153,7 @@ class Qa100MeteoraDlmmPairKindsTest {
     }
 
     @Test
-    fun `Q-100-5 tech byte 35 = 0, 1, 2 build and 3 fails naming the field, byte 36 = 1 and 2 fail naming the field`() {
+    fun `Q-100-5 tech byte 35 = 0, 1, 2 build and 3 fails naming the field, byte 36 = 0, 1 build and 2 fails naming the field`() {
         val w = World(BS10)
         val t = w.lastUpdate + 20
         for (functionType in listOf(0, 1, 2)) {
@@ -162,8 +166,12 @@ class Qa100MeteoraDlmmPairKindsTest {
             assertTrue(failed.reason.contains("function_type"), "the reason names the field: ${failed.reason}")
             assertTrue(failed.reason.contains("$functionType"), "the reason names the value: ${failed.reason}")
         }
-        assertIs<BuildResult.Built>(w.build(t, w.pair), "byte 36 = 0 must build")
-        for (feeMode in listOf(1, 2)) {
+        // SOLANADEXA-101: fee mode 1 builds now; a value above 1 is still a build failure.
+        for (feeMode in listOf(0, 1)) {
+            val pair = w.pair.copyOf().also { it[36] = feeMode.toByte() }
+            assertIs<BuildResult.Built>(w.build(t, pair), "byte 36 = $feeMode must build")
+        }
+        for (feeMode in listOf(2, 255)) {
             val pair = w.pair.copyOf().also { it[36] = feeMode.toByte() }
             val failed = assertIs<BuildResult.Failed>(w.build(t, pair), "byte 36 = $feeMode must fail")
             assertTrue(failed.reason.contains("collect_fee_mode"), "the reason names the field: ${failed.reason}")
@@ -326,17 +334,6 @@ class Qa100MeteoraDlmmPairKindsTest {
 
     private fun vectors(): List<String> =
         object {}.javaClass.getResourceAsStream("/vectors/meteora-dlmm.csv")?.bufferedReader()?.readLines() ?: fail("no vectors file")
-
-    /** The world of each pool label in the vectors file; the liquidity mining pool is the saved bs10 pair with byte 35 = 1. */
-    private fun worlds(): Map<String, World> {
-        val bs10 = World(BS10)
-        return mapOf(
-            LIMIT_ORDER_POOL to bs10,
-            "sol-usdc-bs4" to World(BS4),
-            "extension-bs2" to World(BS2),
-            MINTING_POOL to World(BS10, liquidityMiningPair(bs10.pair)),
-        )
-    }
 
     private companion object {
         /** The 48 vectors of the saved bs10 pair made with SDK 1.7.5 (the vectors of main before SOLANADEXA-100). */

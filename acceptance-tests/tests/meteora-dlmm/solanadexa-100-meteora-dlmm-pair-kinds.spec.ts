@@ -47,7 +47,7 @@ const SCENARIOS: Array<[string, string]> = [
   ['Q-100-2', 'F-13 AC 1 QA reference swap of the 1.9.14 program agrees with every vector row'],
   ['Q-100-3', 'F-13 AC 9 an input larger than the read bin arrays with their order liquidity gives NotEnoughLiquidity'],
   ['Q-100-4', 'F-11 AC 1 real pairs decode to the right pair kind'],
-  ['Q-100-5', 'tech byte 35 = 0, 1, 2 build and 3 fails naming the field; byte 36 = 1 and 2 fail naming the field'],
+  ['Q-100-5', 'tech byte 35 = 0, 1, 2 build and 3 fails naming the field; byte 36 = 0, 1 build and 2 fails naming the field'],
   ['Q-100-6', 'tech order liquidity on the side that does not count for the direction is not used'],
   ['Q-100-7', 'tech a bin with only order liquidity is used, including the processed orders'],
   ['Q-100-8', 'tech a bin with pool, processed, and open liquidity is filled in the program order'],
