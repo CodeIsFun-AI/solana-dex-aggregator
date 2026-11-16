@@ -15,8 +15,6 @@ import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.meteora.dlmm.MeteoraDlmmAdapter
 import dexagg.solana.dex.meteora.dlmm.qasupport.ALL
 import dexagg.solana.dex.meteora.dlmm.qasupport.BS10
-import dexagg.solana.dex.meteora.dlmm.qasupport.BS2
-import dexagg.solana.dex.meteora.dlmm.qasupport.BS4
 import dexagg.solana.dex.meteora.dlmm.qasupport.DATA_TIME
 import dexagg.solana.dex.meteora.dlmm.qasupport.NO_FEE
 import dexagg.solana.dex.meteora.dlmm.qasupport.PROGRAM
@@ -26,10 +24,10 @@ import dexagg.solana.dex.meteora.dlmm.qasupport.bi
 import dexagg.solana.dex.meteora.dlmm.qasupport.ceilDiv
 import dexagg.solana.dex.meteora.dlmm.qasupport.expectOut
 import dexagg.solana.dex.meteora.dlmm.qasupport.ladder
-import dexagg.solana.dex.meteora.dlmm.qasupport.liquidityMiningPair
 import dexagg.solana.dex.meteora.dlmm.qasupport.quoteDir
 import dexagg.solana.dex.meteora.dlmm.qasupport.refArrays
 import dexagg.solana.dex.meteora.dlmm.qasupport.reference
+import dexagg.solana.dex.meteora.dlmm.qasupport.vectorWorlds
 import dexagg.solana.dex.meteora.dlmm.qasupport.writeU64
 import dexagg.solana.dex.pool.BuildContext
 import dexagg.solana.dex.pool.BuildResult
@@ -402,14 +400,6 @@ class Qa054MeteoraDlmmSwapTest {
         assertTrue(rows.any { it[5].toIntOrNull()?.let { n -> n >= 2 } == true }, "a vector that crosses two or more bins")
     }
 
-    /** The world of each pool label in the vectors file; the liquidity mining pool is the saved bs10 pair with byte 35 = 1. */
-    private fun worlds(): Map<String, World> {
-        val bs10 = World(BS10)
-        return mapOf(
-            "sol-usdc-bs10" to bs10,
-            "sol-usdc-bs4" to World(BS4),
-            "extension-bs2" to World(BS2),
-            "sol-usdc-bs10-liquidity-mining" to World(BS10, liquidityMiningPair(bs10.pair)),
-        )
-    }
+    /** The world of each pool label in the vectors file (shared with the SOLANADEXA-100 and 101 specs). */
+    private fun worlds(): Map<String, World> = vectorWorlds()
 }
