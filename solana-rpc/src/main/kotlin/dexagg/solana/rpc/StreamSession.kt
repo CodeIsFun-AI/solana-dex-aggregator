@@ -96,7 +96,7 @@ interface StreamSession : AutoCloseable {
 
     /**
      * True at [now] when every subscription is confirmed, the last slot came at most `stream-silence-limit` before
-     * [now], and the session has not sent `Closed` (architecture.md 4.6).
+     * [now], the session has not sent `Closed`, and `close()` was not called (architecture.md 4.6).
      */
     fun isLive(now: Instant): Boolean
 
