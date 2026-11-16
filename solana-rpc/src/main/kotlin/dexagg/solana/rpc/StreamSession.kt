@@ -66,7 +66,13 @@ sealed interface StreamEvent {
     ) : StreamEvent
 }
 
-/** Receives the events of a [StreamSession]. It is called one event at a time, never at the same time for one session. */
+/**
+ * Receives the events of a [StreamSession]. It is called one event at a time, in the order received, never inside
+ * another call for the same session (architecture.md 4.5).
+ *
+ * A listener call may still run after `close()` returned, and only `Closed` can come after `close()`. The listener
+ * may call `close()` itself: that call returns at once and `Closed` comes after the listener call ends.
+ */
 fun interface StreamListener {
     fun onEvent(event: StreamEvent)
 }
@@ -97,6 +103,11 @@ interface StreamSession : AutoCloseable {
     /** The time the session became live, or `null` when it was never live. It stays set after the session stops being live. */
     val liveSince: Instant?
 
-    /** Closes the connection. */
+    /**
+     * Closes the connection. It returns at once and never waits for the listener (architecture.md 4.5): it may be
+     * called from any thread, from inside the listener, and while the caller holds its own locks. If the session has
+     * not sent `Closed` yet, `Closed` with reason `CLOSED_BY_CLIENT` comes once, as the last event, after the listener
+     * call that is running now ends. After it returns, [isLive] is false and no new event starts except `Closed`.
+     */
     override fun close()
 }
