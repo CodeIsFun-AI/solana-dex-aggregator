@@ -72,7 +72,9 @@ interface PoolChangeStream : AutoCloseable {
  * * A lost session is closed, and its provider waits [probeInterval]. A session is lost at most once: the `Closed`
  *   of a session that the pool already closed starts no wait and is not logged.
  * * An account change reaches the [listener] only when its slot is higher than the last slot passed on for that
- *   address.
+ *   address, and the pool remembers that address for the merge window: [MERGE_WINDOW] after it passed on a change of
+ *   the address, it forgets the address, and the next change of it is passed on whatever its slot (ADR-023). It
+ *   forgets old addresses on its check thread, so its memory follows the change rate, not the run time.
  *
  * Safe for many threads. Logs name providers, never their `ws-url`. [close] never waits for a session.
  */
@@ -98,8 +100,9 @@ class StreamPool(
 
     private val lock = Any()
 
-    // The listener is never called while [lock] is held. This lock makes "check the last slot" and "call the
-    // listener" one step, so that two sessions cannot pass on the same change or an older slot after a newer one.
+    // The listener is never called while [lock] is held. This lock makes "check the last slot and the merge window"
+    // and "call the listener" one step, so that two sessions cannot pass on the same change or an older slot after a
+    // newer one, and the remembered time is the moment the change was passed on.
     private val deliveryLock = Any()
 
     // State below is guarded by [lock].
@@ -108,7 +111,15 @@ class StreamPool(
     private var ticker: ScheduledExecutorService? = null
     private val sessions = LinkedHashMap<String, SessionRecord>() // provider name -> its open session
     private val waitingUntil = HashMap<String, Instant>() // provider name -> the end of its wait
-    private val lastSlotByAddress = HashMap<String, Long>()
+
+    // The merge window (ADR-023). Insertion order is the order in which the addresses were passed on, so the oldest
+    // address is first: that lets the check thread forget old addresses by walking from the first one.
+    private val mergedByAddress = LinkedHashMap<String, MergedAddress>()
+    private var lastForgetAt: Instant? = null
+
+    /** The number of addresses the pool remembers for merging. Tests read it to check the merge window. */
+    internal val rememberedAddressCount: Int
+        get() = synchronized(lock) { mergedByAddress.size }
 
     /** Creates the session of one provider. Tests may replace it to watch the session's events; set it before [start]. */
     @Volatile
@@ -169,17 +180,37 @@ class StreamPool(
         }
     }
 
-    /** Looks for lost sessions and for provider waits that ended. */
+    /** Looks for lost sessions and for provider waits that ended. It forgets old addresses too (the merge window). */
     private fun check() {
         try {
             synchronized(lock) {
                 if (closed || !started) return
                 val now = clock.instant()
+                forgetOldMerges(now)
                 loseSilentSessions(now)
                 evaluate(now)
             }
         } catch (e: RuntimeException) {
             log.warn("The stream pool check failed with {}", e.javaClass.simpleName)
+        }
+    }
+
+    /**
+     * Forgets the addresses whose merge window ended (architecture.md 4.7 rule 5, ADR-023). It walks from the oldest
+     * address and stops at the first one still inside the window, so the cost follows the number of forgotten
+     * addresses, not the map size. It runs on the existing check thread at most once per [MERGE_FORGET_INTERVAL], and
+     * the check runs more often, so forgotten addresses leave memory at least once per minute of [clock].
+     */
+    private fun forgetOldMerges(now: Instant) {
+        val last = lastForgetAt
+        if (last != null && now.isBefore(last.plus(MERGE_FORGET_INTERVAL))) return
+        lastForgetAt = now
+        val oldestKept = now.minus(MERGE_WINDOW)
+        val iterator = mergedByAddress.entries.iterator()
+        while (iterator.hasNext()) {
+            val passedOnAt = iterator.next().value.passedOnAt
+            if (passedOnAt.isAfter(oldestKept)) return
+            iterator.remove()
         }
     }
 
@@ -326,12 +357,26 @@ class StreamPool(
         synchronized(deliveryLock) {
             synchronized(lock) {
                 if (!isCurrent(record)) return
-                val lastSlot = lastSlotByAddress[event.address]
-                if (lastSlot != null && event.slot <= lastSlot) return
-                lastSlotByAddress[event.address] = event.slot
+                val now = clock.instant()
+                if (!canPassOn(event, now)) return
+                // Remove and add again, so that insertion order stays the order in which addresses were passed on.
+                mergedByAddress.remove(event.address)
+                mergedByAddress[event.address] = MergedAddress(event.slot, now)
             }
             listener.onEvent(event)
         }
+    }
+
+    /**
+     * True when this change may reach the listener (architecture.md 4.7 rule 5): the address is not remembered, its
+     * merge window ended, or its slot is higher than the last one passed on for the address.
+     */
+    private fun canPassOn(
+        event: StreamEvent.AccountChanged,
+        now: Instant,
+    ): Boolean {
+        val remembered = mergedByAddress[event.address] ?: return true
+        return !now.isBefore(remembered.passedOnAt.plus(MERGE_WINDOW)) || event.slot > remembered.slot
     }
 
     private fun onClosed(
@@ -356,6 +401,12 @@ class StreamPool(
         var lastSlotAt: Instant? = null
     }
 
+    /** The last change of an address that the pool passed on: its slot, and the time the pool passed it on. */
+    private class MergedAddress(
+        val slot: Long,
+        val passedOnAt: Instant,
+    )
+
     private companion object {
         val log = LoggerFactory.getLogger(StreamPool::class.java)
 
@@ -366,5 +417,17 @@ class StreamPool(
 
         /** How often the pool checks the clock for lost sessions and ended waits, in milliseconds. */
         const val TICK_INTERVAL_MILLIS = 50L
+
+        /**
+         * The merge window (architecture.md 4.7 rule 5, ADR-023): the pool remembers the last slot of an address while
+         * less than this has passed since it passed on a change of that address. Fixed in code, not a setting.
+         */
+        val MERGE_WINDOW: Duration = Duration.ofMinutes(10)
+
+        /**
+         * How often the pool forgets the addresses whose merge window ended, by [clock] (ADR-023). Fixed in code, not
+         * a setting: the pool holds only the addresses of about the last 11 minutes.
+         */
+        val MERGE_FORGET_INTERVAL: Duration = Duration.ofMinutes(1)
     }
 }
