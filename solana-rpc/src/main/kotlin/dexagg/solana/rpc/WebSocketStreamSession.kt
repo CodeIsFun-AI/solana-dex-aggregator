@@ -15,13 +15,16 @@ import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
 
 /**
  * [StreamSession] over the JDK `java.net.http.WebSocket` and Jackson (architecture.md 4.5, 4.6).
  *
  * The [wsUrl] may hold an API key: it is never logged and never put in an event. Logs name the provider by [providerName].
  * Received times come from [clock]. A session is live while the last slot came at most [silenceLimit] ago.
- * Safe for many threads: events reach the listener one at a time, in the order received.
+ * Safe for many threads: events reach the listener one at a time, in the order received, and `close()` never waits
+ * for the listener (SOLANADEXA-84).
  */
 class WebSocketStreamSession(
     override val providerName: String,
@@ -48,7 +51,13 @@ class WebSocketStreamSession(
     private val opened = AtomicBoolean(false)
     private val closedSent = AtomicBoolean(false)
     private val lock = Any()
-    private val eventLock = Any()
+
+    // The one `Closed` event that is waiting to be sent, and the guard that lets one listener call run at a time.
+    // [requestClosed] stores the event and a separate thread sends it once [dispatchLock] is free, so that the
+    // thread calling `close()` never waits for the listener (SOLANADEXA-84, architecture.md 4.5).
+    private val pendingClosed = AtomicReference<StreamEvent.Closed?>(null)
+    private val closedNotifierStarted = AtomicBoolean(false)
+    private val dispatchLock = ReentrantLock(true) // fair: the waiting `Closed` is not pushed back by new events
 
     // State below is guarded by [lock].
     private var listener: StreamListener? = null
@@ -66,7 +75,7 @@ class WebSocketStreamSession(
 
     override fun isLive(now: Instant): Boolean =
         synchronized(lock) {
-            if (closedSent.get() || lostLive) return false
+            if (closeRequested || closedSent.get() || lostLive) return false
             val live = conditionsHold(now)
             if (!live && liveAt != null) lostLive = true // A session that stops being live never becomes live again.
             live
@@ -107,7 +116,7 @@ class WebSocketStreamSession(
                     providerName,
                     if (handshake) "handshake refused" else errorName(error),
                 )
-                emitClosed(StreamClosedReason.REFUSED, if (handshake) "handshake refused" else errorName(error))
+                requestClosed(StreamClosedReason.REFUSED, if (handshake) "handshake refused" else errorName(error))
             } else {
                 val abortNow =
                     synchronized(lock) {
@@ -125,7 +134,7 @@ class WebSocketStreamSession(
                 closeRequested = true
                 socket
             }
-        emitClosed(StreamClosedReason.CLOSED_BY_CLIENT, null)
+        requestClosed(StreamClosedReason.CLOSED_BY_CLIENT, null)
         ws?.abort()
         // shutdownNow() does not wait for a connection attempt that is still pending (HttpClient.close() would).
         if (ownsHttpClient) httpClient.shutdownNow()
@@ -189,7 +198,7 @@ class WebSocketStreamSession(
             chain.whenComplete { _, error ->
                 if (error != null) {
                     log.warn("Provider '{}': the stream subscriptions could not be sent ({}).", providerName, errorName(error))
-                    emitClosed(StreamClosedReason.ERROR, errorName(error))
+                    requestClosed(StreamClosedReason.ERROR, errorName(error))
                     webSocket.abort()
                 }
             }
@@ -221,7 +230,7 @@ class WebSocketStreamSession(
             reason: String,
         ): CompletionStage<*>? {
             log.info("Provider '{}': the stream was closed by the server (code {}).", providerName, statusCode)
-            emitClosed(StreamClosedReason.SERVER_CLOSED, "code $statusCode")
+            requestClosed(StreamClosedReason.SERVER_CLOSED, "code $statusCode")
             return null
         }
 
@@ -230,7 +239,7 @@ class WebSocketStreamSession(
             error: Throwable,
         ) {
             log.warn("Provider '{}': the stream broke ({}).", providerName, error.javaClass.simpleName)
-            emitClosed(StreamClosedReason.ERROR, error.javaClass.simpleName)
+            requestClosed(StreamClosedReason.ERROR, error.javaClass.simpleName)
         }
     }
 
@@ -273,7 +282,7 @@ class WebSocketStreamSession(
             event = StreamEvent.Subscribed(target)
             markLiveIfReady(clock.instant())
         }
-        emit(event)
+        dispatch(event)
     }
 
     private fun handleNotification(root: JsonNode) {
@@ -300,7 +309,7 @@ class WebSocketStreamSession(
                     lastSlotAt = now
                     markLiveIfReady(now)
                 }
-                emit(StreamEvent.Slot(providerName, slot, now))
+                dispatch(StreamEvent.Slot(providerName, slot, now))
             }
 
             "programNotification" -> {
@@ -309,7 +318,7 @@ class WebSocketStreamSession(
                     skip("the account notification cannot be read")
                     return
                 }
-                emit(event)
+                dispatch(event)
             }
 
             else -> {
@@ -359,7 +368,7 @@ class WebSocketStreamSession(
 
     /** Call with [lock] held. */
     private fun markLiveIfReady(now: Instant) {
-        if (liveAt == null && !lostLive && !closedSent.get() && conditionsHold(now)) liveAt = now
+        if (liveAt == null && !lostLive && !closeRequested && !closedSent.get() && conditionsHold(now)) liveAt = now
     }
 
     private fun skip(why: String) {
@@ -368,30 +377,63 @@ class WebSocketStreamSession(
 
     // ---- events
 
-    private fun emit(event: StreamEvent) {
+    /**
+     * Gives [event] to the listener on the calling thread, one call at a time and in the order received. When a close
+     * was requested, no new event starts: the waiting `Closed` is the only event left (architecture.md 4.5).
+     */
+    private fun dispatch(event: StreamEvent) {
         val target = synchronized(lock) { listener } ?: return
-        synchronized(eventLock) {
-            if (closedSent.get()) return
-            try {
-                target.onEvent(event)
-            } catch (e: RuntimeException) {
-                log.warn("Provider '{}': the stream listener failed ({}).", providerName, e.javaClass.simpleName)
-            }
+        dispatchLock.lock()
+        try {
+            if (closedSent.get() || pendingClosed.get() != null) return
+            invokeListener(target, event)
+        } finally {
+            dispatchLock.unlock()
         }
     }
 
-    private fun emitClosed(
+    /**
+     * Asks for the one `Closed` event (architecture.md 4.5). It never waits for the listener: the event is sent on
+     * another thread once the listener call that is running now has ended. The first request wins.
+     */
+    private fun requestClosed(
         reason: StreamClosedReason,
         detail: String?,
     ) {
-        val target = synchronized(lock) { listener } ?: return
-        synchronized(eventLock) {
-            if (!closedSent.compareAndSet(false, true)) return
-            try {
-                target.onEvent(StreamEvent.Closed(providerName, reason, detail))
-            } catch (e: RuntimeException) {
-                log.warn("Provider '{}': the stream listener failed ({}).", providerName, e.javaClass.simpleName)
+        if (synchronized(lock) { listener } == null) return
+        if (!pendingClosed.compareAndSet(null, StreamEvent.Closed(providerName, reason, detail))) return
+        startClosedNotifier()
+    }
+
+    /** Starts the one thread that sends the waiting `Closed` after the running listener call, if there is one. */
+    private fun startClosedNotifier() {
+        if (!closedNotifierStarted.compareAndSet(false, true)) return
+        val notifier =
+            Runnable {
+                val target = synchronized(lock) { listener } ?: return@Runnable
+                dispatchLock.lock()
+                try {
+                    val event = pendingClosed.get() ?: return@Runnable
+                    if (closedSent.compareAndSet(false, true)) invokeListener(target, event)
+                } finally {
+                    dispatchLock.unlock()
+                }
             }
+        Thread
+            .ofVirtual()
+            .name("stream-closed-$providerName")
+            .unstarted(notifier)
+            .start()
+    }
+
+    private fun invokeListener(
+        target: StreamListener,
+        event: StreamEvent,
+    ) {
+        try {
+            target.onEvent(event)
+        } catch (e: RuntimeException) {
+            log.warn("Provider '{}': the stream listener failed ({}).", providerName, e.javaClass.simpleName)
         }
     }
 
