@@ -57,6 +57,12 @@ class FakeRpcServer private constructor(
     /** The number of stream subscriptions of one [method]: `programSubscribe` or `slotSubscribe`. */
     fun streamSubscriptionCount(method: String): Int = stream.status().subscriptions[method] ?: 0
 
+    /** A copy of the stream requests received since the start or the last [clearStreamRequests], in order. */
+    fun streamRequests(): List<StreamRequest> = stream.keptRequests()
+
+    /** Clears the kept stream requests. */
+    fun clearStreamRequests() = stream.clearKeptRequests()
+
     /** How the server answers JSON-RPC calls. `UP` at start. */
     var mode: FakeRpcMode
         get() = state.mode

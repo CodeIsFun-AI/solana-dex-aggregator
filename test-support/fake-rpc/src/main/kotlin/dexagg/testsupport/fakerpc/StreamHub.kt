@@ -58,6 +58,9 @@ internal class StreamHub private constructor(
     private val nextSubscriptionId = AtomicLong(1)
     private val started = CountDownLatch(1)
 
+    /** Every stream request that has a method, in the order received, from every connection, in every stream mode. */
+    private val keptRequests = ArrayList<StreamRequest>()
+
     @Volatile
     private var startError: Throwable? = null
 
@@ -103,6 +106,14 @@ internal class StreamHub private constructor(
         if (intervalMs != null) {
             tickTask = ticker.scheduleAtFixedRate({ runCatching { state.advanceSlot() } }, intervalMs, intervalMs, TimeUnit.MILLISECONDS)
         }
+    }
+
+    /** A copy of the kept stream requests, in the order received. */
+    fun keptRequests(): List<StreamRequest> = synchronized(keptRequests) { ArrayList(keptRequests) }
+
+    /** Clears the kept stream requests. */
+    fun clearKeptRequests() {
+        synchronized(keptRequests) { keptRequests.clear() }
     }
 
     fun status(): StreamStatus {
@@ -228,6 +239,9 @@ internal class StreamHub private constructor(
             answer(answeringMode, conn, errorReply(id, INVALID_REQUEST, "Invalid request"))
             return
         }
+        // Every request that has a method is kept, also a bad one, in the order received (architecture.md 4.4).
+        val params = request.get("params")
+        synchronized(keptRequests) { keptRequests += StreamRequest(method, params?.deepCopy()) }
         try {
             val result = handle(conn, method, request.get("params"))
             answer(answeringMode, conn, resultReply(id, result))
