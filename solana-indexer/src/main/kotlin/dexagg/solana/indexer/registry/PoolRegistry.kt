@@ -232,10 +232,13 @@ class PoolRegistry {
         }
 
     /**
-     * Marks the pool as waiting to be saved as new (architecture.md 7.10). Returns false when the address is not in
-     * the registry.
+     * Marks the pool as waiting to be saved as new (architecture.md 7.10), with the note number [note]. A pool that
+     * already waits keeps its first note number. Returns false when the address is not in the registry.
      */
-    internal fun markUnsavedNew(address: Pubkey): Boolean =
+    internal fun markUnsavedNew(
+        address: Pubkey,
+        note: Long,
+    ): Boolean =
         lock.write {
             val id = find(RecordStore.Key.of(address.toBytes()))
             if (id < 0) {
@@ -243,10 +246,31 @@ class PoolRegistry {
             } else {
                 if (!hasFlag(id, FLAG_UNSAVED_NEW)) {
                     setFlag(id, FLAG_UNSAVED_NEW, true)
+                    records.putLong(id, NOTE_AT, note)
                     unsavedNew++
                 }
                 true
             }
+        }
+
+    /**
+     * True when a pool waits to be saved as new and was noted before [note] (architecture.md 7.10 rule 4). The scan
+     * stops at the first such pool; it is only made when a state key waits.
+     */
+    internal fun hasUnsavedNewNotedBefore(note: Long): Boolean =
+        lock.read {
+            if (unsavedNew == 0) return@read false
+            var id = 0
+            while (id < records.count) {
+                if (hasFlag(id, FLAG_LIVE) &&
+                    hasFlag(id, FLAG_UNSAVED_NEW) &&
+                    records.getLong(id, NOTE_AT) < note
+                ) {
+                    return@read true
+                }
+                id++
+            }
+            false
         }
 
     /** Drops the waiting mark of the pool, after its data is saved. Returns false when the pool has no mark. */
@@ -604,7 +628,8 @@ class PoolRegistry {
         const val DEX = 144
         const val FLAGS = 145
         const val MARK = 146 // the round that last saw the pool
-        const val RECORD_SIZE = 152
+        const val NOTE_AT = 148 // the saver's note number of the "waiting to be saved as new" mark
+        const val RECORD_SIZE = 156
 
         const val FLAG_LIVE = 1
         const val FLAG_INDEXED = 2

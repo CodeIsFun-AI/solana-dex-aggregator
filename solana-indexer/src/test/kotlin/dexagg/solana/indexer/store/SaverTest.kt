@@ -157,6 +157,20 @@ class SaverTest {
         }
     }
 
+    /** A store whose first `saveTokens` waits until the test lets it go. */
+    private class BlockingTokensStore(
+        val inner: IndexStore = InMemoryIndexStore(),
+    ) : IndexStore by inner {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+
+        override fun saveTokens(tokens: Collection<StoredToken>) {
+            entered.countDown()
+            release.await(10, TimeUnit.SECONDS)
+            inner.saveTokens(tokens)
+        }
+    }
+
     @Test
     fun `QA 025 a pool found while the store fails is saved by the next write once the store works`() {
         val registry = PoolRegistry()
@@ -264,6 +278,68 @@ class SaverTest {
         assertTrue(successful.indexOf("savePools") < successful.indexOf("setIndexed"))
         assertTrue(successful.indexOf("setIndexed") < successful.indexOf("saveAmounts"))
         assertTrue(successful.indexOf("saveAmounts") < successful.indexOf("setState"))
+    }
+
+    @Test
+    fun `a state key noted after a pool noted during a pass waits for the next write`() {
+        // R1-1: a change that arrives while a pass runs must keep an earlier state key out of the store.
+        val registry = PoolRegistry()
+        val store = BlockingTokensStore()
+        val saver = Saver(registry, store, MovedClock(now))
+        saver.noteToken(StoredToken(key(99), key(98), 6, "TKN", now))
+        val writer = Thread { saver.writeNow() }
+        writer.start()
+        assertTrue(store.entered.await(10, TimeUnit.SECONDS), "the write did not reach the store")
+
+        // The pool is noted first, the state key after it, both while the pass waits in saveTokens.
+        val late = poolKeys(1)
+        registry.add(late)
+        saver.noteNewPools(listOf(late.address))
+        saver.noteState(IndexStateKeys.LAST_DISCOVERY_AT, "2026-11-16T10:00:00Z")
+        store.release.countDown()
+        writer.join(10_000)
+
+        assertNull(store.inner.getState(IndexStateKeys.LAST_DISCOVERY_AT), "the state key was written before the pool")
+        assertTrue(savedAddresses(store.inner).isEmpty())
+
+        // The later write saves the pool first and then the state key.
+        assertTrue(saver.writeNow())
+        assertEquals(setOf(late.address), savedAddresses(store.inner))
+        assertEquals("2026-11-16T10:00:00Z", store.inner.getState(IndexStateKeys.LAST_DISCOVERY_AT))
+    }
+
+    @Test
+    fun `a state key noted during a pass without amounts waits for a pass that writes the earlier amount`() {
+        // R1-1: the amount interval is chosen when the pass starts; a later state key must still wait for the amount.
+        val clock = MovedClock(now)
+        val registry = PoolRegistry()
+        val store = BlockingTokensStore()
+        val saver = Saver(registry, store, clock)
+        val address = poolKeys(1).address
+        registry.add(poolKeys(1))
+        registry.setAmounts(address, BigInteger.ONE, null, now)
+        saver.noteNewPools(listOf(address))
+        saver.noteAmounts(listOf(address))
+        assertTrue(saver.flush()) // the first flush sets the last amount write time
+
+        // A new amount waits for the 5 minute interval, so the next pass does not write amounts.
+        registry.setAmounts(address, BigInteger.TEN, null, now.plusSeconds(1))
+        saver.noteAmounts(listOf(address))
+        saver.noteToken(StoredToken(key(99), key(98), 6, "TKN", now))
+        val writer = Thread { saver.writeNow() }
+        writer.start()
+        assertTrue(store.entered.await(10, TimeUnit.SECONDS), "the write did not reach the store")
+        saver.noteState(IndexStateKeys.LAST_DISCOVERY_AT, "2026-11-16T10:00:00Z")
+        store.release.countDown()
+        writer.join(10_000)
+
+        assertNull(store.inner.getState(IndexStateKeys.LAST_DISCOVERY_AT), "the state key was written before the amount")
+        assertEquals(BigInteger.ONE, savedPool(store.inner, address)!!.amountA)
+
+        // A state key waits now, so the next pass writes the amounts too, and then the state key.
+        assertTrue(saver.writeNow())
+        assertEquals(BigInteger.TEN, savedPool(store.inner, address)!!.amountA)
+        assertEquals("2026-11-16T10:00:00Z", store.inner.getState(IndexStateKeys.LAST_DISCOVERY_AT))
     }
 
     @Test

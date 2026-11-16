@@ -54,8 +54,8 @@ class Saver(
     /** Pools whose vault amounts were read, by address, with the note number. */
     private val amounts = HashMap<Pubkey, Long>()
 
-    /** The newest noted data of each token. */
-    private val tokens = HashMap<Pubkey, StoredToken>()
+    /** The newest noted data of each token, with the note number. */
+    private val tokens = HashMap<Pubkey, TokenNote>()
 
     /** The newest noted value of each state key, with the note number. */
     private val state = LinkedHashMap<String, Pair<String, Long>>()
@@ -76,7 +76,10 @@ class Saver(
 
     /** Notes pools that were just added to the registry (discovery, architecture.md 7.3). Returns at once. */
     fun noteNewPools(addresses: Collection<Pubkey>) {
-        addresses.forEach { registry.markUnsavedNew(it) }
+        if (addresses.isEmpty()) return
+        // One note number for the whole batch: these pools were noted at the same moment.
+        val note = sequence.incrementAndGet()
+        addresses.forEach { registry.markUnsavedNew(it, note) }
     }
 
     /** Notes pools that were removed from the registry (discovery, architecture.md 7.3). Returns at once. */
@@ -105,7 +108,7 @@ class Saver(
 
     /** Notes the newest data of a token (architecture.md 7.10). Returns at once. */
     fun noteToken(token: StoredToken) {
-        synchronized(notesLock) { tokens[token.mint] = token }
+        synchronized(notesLock) { tokens[token.mint] = TokenNote(token, sequence.incrementAndGet()) }
     }
 
     /** Notes the newest value of an `index_state` key (architecture.md 7.10). Returns at once. */
@@ -277,20 +280,34 @@ class Saver(
     private fun writeTokens() {
         val snapshot = synchronized(notesLock) { HashMap(tokens) }
         if (snapshot.isEmpty()) return
-        snapshot.values.toList().chunked(IndexStore.MAX_BATCH).forEach { chunk ->
+        snapshot.values.map { it.data }.chunked(IndexStore.MAX_BATCH).forEach { chunk ->
             store.saveTokens(chunk)
-            synchronized(notesLock) { chunk.forEach { token -> if (tokens[token.mint] == token) tokens.remove(token.mint) } }
+            synchronized(notesLock) { chunk.forEach { token -> if (tokens[token.mint]?.data == token) tokens.remove(token.mint) } }
         }
     }
 
-    /** State keys last: only a pass that wrote every earlier kind writes them. */
+    /**
+     * State keys last, in note order. A key is written only when every change noted before it is written, also one
+     * noted while this pass runs (architecture.md 7.10 rule 4). An earlier key that still waits stops the later ones.
+     */
     private fun writeState() {
-        val snapshot = synchronized(notesLock) { state.entries.map { it.key to it.value } }
+        val snapshot = synchronized(notesLock) { state.entries.map { it.key to it.value }.sortedBy { it.second.second } }
         for ((key, entry) in snapshot) {
+            if (earlierChangeWaits(entry.second)) return
             store.setState(key, entry.first)
             synchronized(notesLock) { if (state[key] == entry) state.remove(key) }
         }
     }
+
+    /** True when a change noted before [note] still waits: a pool, a flag, an amount, a token, or a new pool. */
+    private fun earlierChangeWaits(note: Long): Boolean =
+        registry.hasUnsavedNewNotedBefore(note) ||
+            synchronized(notesLock) {
+                removals.values.any { it < note } ||
+                    flags.values.any { it < note } ||
+                    amounts.values.any { it < note } ||
+                    tokens.values.any { it.seq < note }
+            }
 
     /** Drops the notes that are unchanged since [snapshot]; a newer note for the same address stays. */
     private fun dropUnchanged(
@@ -326,6 +343,11 @@ class Saver(
             error.message,
         )
     }
+
+    private data class TokenNote(
+        val data: StoredToken,
+        val seq: Long,
+    )
 
     private data class WaitingCounts(
         val removals: Int,
