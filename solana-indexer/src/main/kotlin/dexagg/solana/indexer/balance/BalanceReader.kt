@@ -1,0 +1,740 @@
+package dexagg.solana.indexer.balance
+
+import dexagg.solana.dex.keys.Pubkey
+import dexagg.solana.dex.pool.DexAdapter
+import dexagg.solana.dex.pool.PoolKeys
+import dexagg.solana.dex.pool.SolanaAccount
+import dexagg.solana.dex.token.MintDecoder
+import dexagg.solana.dex.token.TokenDecodeException
+import dexagg.solana.indexer.discovery.NewPoolListener
+import dexagg.solana.indexer.price.PriceRoundListener
+import dexagg.solana.indexer.price.PriceRoundSummary
+import dexagg.solana.indexer.price.PriceRunner
+import dexagg.solana.indexer.read.ReadCallback
+import dexagg.solana.indexer.read.ReadOutcome
+import dexagg.solana.indexer.read.ReadQueue
+import dexagg.solana.indexer.read.ReadWorkItem
+import dexagg.solana.indexer.registry.PoolRegistry
+import dexagg.solana.indexer.registry.RegistryPool
+import dexagg.solana.indexer.store.IndexStore
+import dexagg.solana.indexer.store.Saver
+import dexagg.solana.rpc.Account
+import dexagg.solana.rpc.DataSlice
+import dexagg.solana.rpc.ScanConsumer
+import dexagg.solana.rpc.SolanaRpc
+import org.slf4j.LoggerFactory
+import java.math.BigInteger
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+
+/** Told when the balance first pass ended (architecture.md 7.5). */
+fun interface FirstPassListener {
+    fun onFirstPassEnded()
+
+    companion object {
+        /** Does nothing. */
+        val NONE = FirstPassListener { }
+    }
+}
+
+/**
+ * The balance reader (architecture.md 7.5): it fills and keeps the registry amounts of priced vaults and the spot
+ * prices of price sources.
+ *
+ * * **First pass** ([runFirstPass]): `getTokenAccountsByOwner` for the AMM v4 and CPMM vault authorities and the mints
+ *   of wrapped SOL and [anchorMints], `getMultipleAccounts` for the other DEXes' vaults of these mints, then up to
+ *   three price rounds (7.4) with the reads of every newly priced token, the missing mint data, and the pool accounts
+ *   of the source candidates. [FirstPassListener] is told when it ended.
+ * * **Liquidity check** ([onPoolChanged], [onNewPools]): the priced vaults of the pool (priority 3), at most once per
+ *   [checkInterval] per pool. A pool account from the stream also updates the spot price of a price source.
+ * * **New price**: a token gets a price for the first time → its vaults in all registry pools (priority 3).
+ * * **Sweep** ([start]): every priced vault of every pool, spread evenly over [sweepTime] (priority 5), and the
+ *   token-account calls of the first pass once per sweep.
+ *
+ * Only vaults whose mint has a price, or is wrapped SOL, are read (7.5, ADR-011). Mint data (decimals and token
+ * program) is read once per token when a price first needs it and is put into [tokenData]. Changed amounts and the
+ * token data are only noted to the [saver] (7.10); the balance reader never writes the [dexagg.solana.indexer.store.IndexStore].
+ *
+ * The [readQueue] must be started before work is added. [stop] ends the sweep and lets a waiting first pass return.
+ */
+class BalanceReader(
+    private val rpc: SolanaRpc,
+    private val registry: PoolRegistry,
+    private val readQueue: ReadQueue,
+    private val priceRunner: PriceRunner,
+    private val tokenData: TokenData,
+    private val saver: Saver,
+    private val clock: Clock,
+    adapters: List<DexAdapter>,
+    private val anchorMints: List<Pubkey>,
+    private val sweepTime: Duration,
+    private val checkInterval: Duration = Duration.ofSeconds(60),
+    private val sweepTick: Duration = Duration.ofSeconds(1),
+    private val firstPassListener: FirstPassListener = FirstPassListener.NONE,
+) : NewPoolListener,
+    AutoCloseable {
+    private val log = LoggerFactory.getLogger(BalanceReader::class.java)
+    private val adaptersByName: Map<String, DexAdapter> = adapters.associateBy { it.dexName }
+    private val scannedDexes: List<String> =
+        VAULT_AUTHORITIES.keys.filter { adaptersByName.containsKey(it) }
+    private val anchorSet: Set<Pubkey> = anchorMints.toSet()
+
+    private val lock = ReentrantLock()
+    private val workFinished = lock.newCondition()
+    private val firstPassLock = Any()
+    private val sweepLock = Any()
+    private var pending = 0
+
+    @Volatile
+    private var firstPassRunning = false
+
+    @Volatile
+    private var firstPassEnded = false
+
+    @Volatile
+    private var stopped = false
+
+    @Volatile
+    private var scheduler: ScheduledExecutorService? = null
+
+    /** The pools whose last liquidity check was noted, to keep it to one per [checkInterval] (7.5). */
+    private val lastChecks = ConcurrentHashMap<Pubkey, Instant>()
+
+    /** The pools whose pool account was read for a spot price, to keep that to one per [checkInterval]. */
+    private val lastSourceReads = ConcurrentHashMap<Pubkey, Instant>()
+
+    /** Mints whose data was asked for, so a broken or missing mint is not read again at every price round. */
+    private val mintReads = ConcurrentHashMap<Pubkey, Instant>()
+
+    /** Mints whose mint data could not be decoded; each gives one warning line. */
+    private val brokenMints = ConcurrentHashMap.newKeySet<Pubkey>()
+
+    // Sweep state, guarded by [sweepLock].
+    private var sweepStartedAt: Instant? = null
+    private var sweepCursor = 0
+    private var sweepTotal = 0
+    private var sweepDispatched = 0
+    private var sweepAtEnd = false
+    private var sweepScansDone = false
+    private var sweepPacer: SweepPacer? = null
+    private var sweepMints: Set<Pubkey> = emptySet()
+    private val sweepBuffer = ArrayDeque<PoolRead>()
+
+    init {
+        require(!sweepTime.isNegative && !sweepTime.isZero) { "The sweep time must be above 0." }
+        require(!checkInterval.isNegative && !checkInterval.isZero) { "The check interval must be above 0." }
+        require(!sweepTick.isNegative && !sweepTick.isZero) { "The sweep tick must be above 0." }
+        priceRunner.setRoundListener(PriceRoundListener { onPriceRound(it) })
+    }
+
+    /** True when [runFirstPass] ended. */
+    val isFirstPassEnded: Boolean get() = firstPassEnded
+
+    /**
+     * Runs the first pass (architecture.md 7.5) and returns when every read it needs is done and the last price round
+     * has run. It runs once; a second call does nothing.
+     */
+    fun runFirstPass() {
+        synchronized(firstPassLock) {
+            if (firstPassEnded || stopped) return
+            firstPassRunning = true
+            try {
+                log.info("The balance first pass started.")
+                runAnchorScans()
+                readOtherDexAnchorVaults()
+                awaitWork()
+                var rounds = 0
+                while (rounds < MAX_PRICE_ROUNDS && !stopped) {
+                    rounds++
+                    runPriceRound()
+                    if (pendingCount() == 0) break
+                    awaitWork()
+                }
+                // One more round applies the indexed set to the last amounts that were read.
+                runPriceRound()
+                awaitWork()
+                if (!stopped) {
+                    firstPassEnded = true
+                    log.info("The balance first pass ended after {} price round(s).", rounds)
+                }
+            } finally {
+                firstPassRunning = false
+            }
+        }
+        if (firstPassEnded) {
+            try {
+                firstPassListener.onFirstPassEnded()
+            } catch (e: Exception) {
+                log.error("The check of the end of the first pass failed: {}", e.toString())
+            }
+        }
+    }
+
+    /** A new pool: it gets a liquidity check (architecture.md 7.3 step 4, 7.5). */
+    override fun onNewPools(pools: List<PoolKeys>) {
+        if (stopped) return
+        for (pool in pools) checkPool(pool.address)
+    }
+
+    /**
+     * The pool account of a registry pool changed on the stream (architecture.md 7.3). If the pool is a price source,
+     * the new account gives its spot price; the pool then gets a liquidity check, at most once per [checkInterval].
+     */
+    fun onPoolChanged(
+        address: Pubkey,
+        account: Account,
+    ) {
+        if (stopped) return
+        val pool = registry.get(address) ?: return
+        if (pool.spotPrice != null) updateSpotPrice(pool, account)
+        checkPool(address)
+    }
+
+    /** Starts the sweep on its own thread. */
+    @Synchronized
+    fun start() {
+        check(scheduler == null && !stopped) { "The balance reader was already started." }
+        val executor =
+            Executors.newSingleThreadScheduledExecutor { task -> Thread(task, "balance-sweep").apply { isDaemon = true } }
+        scheduler = executor
+        executor.scheduleWithFixedDelay(::sweepSafely, sweepTick.toMillis(), sweepTick.toMillis(), TimeUnit.MILLISECONDS)
+        log.info("The balance reader started; a sweep takes {}.", sweepTime)
+    }
+
+    /** Ends the sweep and lets a waiting first pass return. After it, no read is added. */
+    @Synchronized
+    fun stop() {
+        stopped = true
+        val executor = scheduler
+        scheduler = null
+        if (executor != null) {
+            executor.shutdownNow()
+            executor.awaitTermination(STOP_WAIT_SECONDS, TimeUnit.SECONDS)
+        }
+        lock.withLock { workFinished.signalAll() }
+        log.info("The balance reader stopped.")
+    }
+
+    override fun close() = stop()
+
+    // ---- First pass ----
+
+    private fun runPriceRound() {
+        try {
+            priceRunner.runOnce()
+        } catch (e: Exception) {
+            log.error("A price round of the first pass failed: {}", e.toString())
+        }
+    }
+
+    /** One `getTokenAccountsByOwner` call for each vault authority and each mint of wrapped SOL and the anchors. */
+    private fun runAnchorScans() {
+        for (mint in readMints()) {
+            val vaults = vaultsOfScannedDexes(mint)
+            for (dex in scannedDexes) {
+                if (stopped) return
+                scanVaults(dex, VAULT_AUTHORITIES.getValue(dex), mint, vaults)
+            }
+        }
+    }
+
+    private fun scanVaults(
+        dex: String,
+        authority: Pubkey,
+        mint: Pubkey,
+        vaults: Map<String, VaultRef>,
+    ) {
+        val read = LinkedHashMap<String, Pair<VaultRef, BigInteger>>()
+        val consumer =
+            object : ScanConsumer {
+                override fun onAccount(
+                    address: String,
+                    account: Account,
+                ) {
+                    val ref = vaults[address] ?: return
+                    if (ref.dex != dex) return
+                    val amount = amountOf(account) ?: return
+                    read[address] = ref to amount
+                }
+
+                override fun onRestart() {
+                    read.clear()
+                }
+            }
+        try {
+            rpc.getTokenAccountsByOwner(authority.toBase58(), mint.toBase58(), AMOUNT_SLICE, consumer)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return
+        } catch (e: Exception) {
+            log.warn("The vault scan of {} for mint {} failed: {}", dex, mint, e.toString())
+            return
+        }
+        val readAt = clock.instant()
+        applyAmounts(read.values.toList(), readAt)
+    }
+
+    /** The known vaults of the AMM v4 and CPMM pools of [mint], by their base58 address. */
+    private fun vaultsOfScannedDexes(mint: Pubkey): Map<String, VaultRef> {
+        val vaults = LinkedHashMap<String, VaultRef>()
+        forEachPage(setOf(mint)) { pools ->
+            for (pool in pools) {
+                if (pool.dex !in scannedDexes) continue
+                if (pool.mintA == mint) vaults[pool.vaultA.toBase58()] = VaultRef(pool.address, pool.dex, pool.vaultA, true)
+                if (pool.mintB == mint) vaults[pool.vaultB.toBase58()] = VaultRef(pool.address, pool.dex, pool.vaultB, false)
+            }
+        }
+        return vaults
+    }
+
+    /** The other DEXes' vaults of wrapped SOL and the anchors, read with `getMultipleAccounts` (7.5). */
+    private fun readOtherDexAnchorVaults() {
+        val mints = readMints().toSet()
+        forEachPage(mints) { pools ->
+            val refs = ArrayList<VaultRef>()
+            for (pool in pools) {
+                if (pool.dex in scannedDexes) continue
+                addVaultsOf(pool, mints, refs)
+            }
+            readVaults(refs, FIRST_PASS_PRIORITY)
+        }
+    }
+
+    // ---- Liquidity checks and new prices ----
+
+    private fun checkPool(address: Pubkey) {
+        val pool = registry.get(address) ?: return
+        if (!allowCheck(address)) return
+        val refs = ArrayList<VaultRef>(2)
+        addVaultsOf(pool, readableTokens(), refs)
+        if (refs.isNotEmpty()) readVaults(refs, LIQUIDITY_PRIORITY)
+    }
+
+    private fun allowCheck(address: Pubkey): Boolean {
+        prune(lastChecks)
+        val now = clock.instant()
+        val last = lastChecks.putIfAbsent(address, now)
+        if (last == null) return true
+        if (Duration.between(last, now) < checkInterval) return false
+        return lastChecks.replace(address, last, now)
+    }
+
+    /** Drops the entries of a rate-limit map that are older than [checkInterval]: they block nothing more. */
+    private fun prune(map: ConcurrentHashMap<Pubkey, Instant>) {
+        if (map.size <= PRUNE_THRESHOLD) return
+        val now = clock.instant()
+        map.entries.removeIf { Duration.between(it.value, now) >= checkInterval }
+    }
+
+    /** A finished price round: read the mint data, the new tokens' vaults, and the pool accounts of source candidates. */
+    private fun onPriceRound(summary: PriceRoundSummary) {
+        if (stopped) return
+        val priority = if (firstPassRunning) FIRST_PASS_PRIORITY else NEW_PRICE_PRIORITY
+        val newlyPriced = summary.newlyPriced.filter { it !in readMints() }.toSet()
+        if (newlyPriced.isNotEmpty()) readVaultsOfMints(newlyPriced, priority)
+        readMissingMints(summary.missingDecimals, priority)
+        readSourceCandidates(summary.sourceCandidates, priority)
+    }
+
+    private fun readVaultsOfMints(
+        mints: Set<Pubkey>,
+        priority: Int,
+    ) {
+        forEachPage(mints) { pools ->
+            val refs = ArrayList<VaultRef>()
+            for (pool in pools) addVaultsOf(pool, mints, refs)
+            readVaults(refs, priority)
+        }
+    }
+
+    private fun readMissingMints(
+        mints: Set<Pubkey>,
+        priority: Int,
+    ) {
+        val now = clock.instant()
+        val toRead =
+            mints.filter { mint ->
+                if (tokenData.isKnown(mint) || brokenMints.contains(mint)) return@filter false
+                val last = mintReads[mint] ?: return@filter true
+                Duration.between(last, now) >= MINT_RETRY_GAP
+            }
+        if (toRead.isEmpty()) return
+        toRead.forEach { mintReads[it] = now }
+        for (chunk in toRead.chunked(MAX_READ_ADDRESSES)) {
+            submit(priority, chunk.map { it.toBase58() }, null) { addresses, outcome ->
+                if (outcome !is ReadOutcome.Success) return@submit
+                addresses.forEachIndexed { index, text ->
+                    val mint = Pubkey.fromBase58OrNull(text) ?: return@forEachIndexed
+                    val account = outcome.accounts[index] ?: return@forEachIndexed
+                    val owner = Pubkey.fromBase58OrNull(account.owner) ?: return@forEachIndexed
+                    try {
+                        tokenData.put(mint, owner, MintDecoder.decode(owner, account.data).decimals)
+                    } catch (e: TokenDecodeException) {
+                        if (brokenMints.add(mint)) log.warn("The mint data of {} cannot be read: {}", mint, e.message)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Reads the pool accounts of the source candidates that have no spot price yet (7.5). */
+    private fun readSourceCandidates(
+        candidates: List<Pubkey>,
+        priority: Int,
+    ) {
+        if (candidates.isEmpty()) return
+        prune(lastSourceReads)
+        val now = clock.instant()
+        val toRead = ArrayList<Pubkey>()
+        for (address in candidates) {
+            val pool = registry.get(address) ?: continue
+            if (pool.spotPrice != null) continue
+            // A constant-product pool needs both vault amounts for its spot price (architecture.md 6.4). While the
+            // target's vault is not read, its pool account cannot give a price; reading it every round would only
+            // waste calls. A concentrated pool gives its price from the pool account alone.
+            if (pool.dex in scannedDexes && (pool.amountA == null || pool.amountB == null)) continue
+            val last = lastSourceReads.putIfAbsent(address, now)
+            if (last != null && Duration.between(last, now) < checkInterval) continue
+            if (last != null && !lastSourceReads.replace(address, last, now)) continue
+            toRead.add(address)
+        }
+        readPoolAccounts(toRead, priority)
+    }
+
+    // ---- Reads ----
+
+    private fun readVaults(
+        refs: Collection<VaultRef>,
+        priority: Int,
+    ) {
+        if (refs.isEmpty()) return
+        for (chunk in refs.distinct().chunked(MAX_READ_ADDRESSES)) {
+            val byAddress = chunk.associateBy { it.vault.toBase58() }
+            submit(priority, byAddress.keys.toList(), AMOUNT_SLICE) { addresses, outcome ->
+                if (outcome !is ReadOutcome.Success) return@submit
+                val entries = ArrayList<Pair<VaultRef, BigInteger?>>(addresses.size)
+                addresses.forEachIndexed { index, text ->
+                    val ref = byAddress[text] ?: return@forEachIndexed
+                    entries.add(ref to amountOf(outcome.accounts[index]))
+                }
+                applyAmounts(entries, outcome.receivedAt)
+            }
+        }
+    }
+
+    private fun readPoolAccounts(
+        pools: List<Pubkey>,
+        priority: Int,
+    ) {
+        if (pools.isEmpty()) return
+        for (chunk in pools.distinct().chunked(MAX_READ_ADDRESSES)) {
+            submit(priority, chunk.map { it.toBase58() }, null) { addresses, outcome ->
+                if (outcome !is ReadOutcome.Success) return@submit
+                addresses.forEachIndexed { index, text ->
+                    val account = outcome.accounts[index] ?: return@forEachIndexed
+                    val address = Pubkey.fromBase58OrNull(text) ?: return@forEachIndexed
+                    val pool = registry.get(address) ?: return@forEachIndexed
+                    updateSpotPrice(pool, account)
+                }
+            }
+        }
+    }
+
+    /** Updates the spot price of a price source from its pool account and the last read amounts (7.4, 7.5). */
+    private fun updateSpotPrice(
+        pool: RegistryPool,
+        account: Account,
+    ) {
+        val adapter = adaptersByName[pool.dex] ?: return
+        val owner = Pubkey.fromBase58OrNull(account.owner) ?: return
+        val solanaAccount = SolanaAccount(owner, account.data)
+        val static = adapter.decodePool(pool.address, solanaAccount) ?: return
+        // A concentrated pool gives its spot price from the pool account alone; a constant-product pool needs both
+        // amounts, and returns "none" for a vault it does not know (architecture.md 6.4).
+        val amounts = (pool.amountA ?: BigInteger.ZERO) to (pool.amountB ?: BigInteger.ZERO)
+        val spot = adapter.spotPrice(static, solanaAccount, amounts) ?: return
+        registry.setSpotPrice(pool.address, spot)
+    }
+
+    private fun applyAmounts(
+        entries: List<Pair<VaultRef, BigInteger?>>,
+        readAt: Instant,
+    ) {
+        if (entries.isEmpty()) return
+        val changed = ArrayList<Pubkey>()
+        for ((ref, amount) in entries) {
+            if (registry.updateVaultAmount(ref.pool, ref.sideA, amount, readAt)) {
+                changed.add(ref.pool)
+                if (changed.size >= IndexStore.MAX_BATCH) {
+                    saver.noteAmounts(changed)
+                    changed.clear()
+                }
+            }
+        }
+        if (changed.isNotEmpty()) saver.noteAmounts(changed)
+    }
+
+    private fun amountOf(account: Account?): BigInteger? {
+        if (account == null) return null
+        val data = account.data
+        if (data.size < U64_SIZE) return null
+        // The amount is a little-endian u64 at bytes 64 to 71 (architecture.md 7.5).
+        return BigInteger(1, data.copyOf(U64_SIZE).reversedArray())
+    }
+
+    // ---- Work tracking ----
+
+    private fun submit(
+        priority: Int,
+        addresses: List<String>,
+        slice: DataSlice?,
+        handler: (List<String>, ReadOutcome) -> Unit,
+    ) {
+        if (addresses.isEmpty()) return
+        lock.withLock { pending++ }
+        val item =
+            ReadWorkItem(
+                priority,
+                addresses,
+                slice,
+                ReadCallback { outcome ->
+                    try {
+                        handler(addresses, outcome)
+                    } catch (e: Exception) {
+                        log.warn("A balance read could not be used: {}", e.toString())
+                    } finally {
+                        oneWorkDone()
+                    }
+                },
+            )
+        try {
+            readQueue.add(item)
+        } catch (e: Exception) {
+            if (!stopped) log.warn("A balance read could not be added: {}", e.toString())
+            oneWorkDone()
+        }
+    }
+
+    private fun oneWorkDone() {
+        lock.withLock {
+            pending--
+            if (pending <= 0) workFinished.signalAll()
+        }
+    }
+
+    private fun pendingCount(): Int = lock.withLock { pending }
+
+    private fun awaitWork() {
+        lock.withLock {
+            while (pending > 0 && !stopped) workFinished.await(AWAIT_POLL_MILLIS, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    // ---- Sweep ----
+
+    private fun sweepSafely() {
+        try {
+            sweepTick()
+        } catch (e: Exception) {
+            log.error("A balance sweep step failed: {}", e.toString())
+        }
+    }
+
+    /** One step of the sweep: it adds at most the calls planned for one [sweepTick]. Returns how many reads it added. */
+    internal fun sweepTick(): Int {
+        synchronized(sweepLock) {
+            if (stopped) return 0
+            val now = clock.instant()
+            val started = sweepStartedAt
+            val elapsed = if (started == null) null else Duration.between(started, now)
+            if (started == null ||
+                (elapsed!! > sweepTime && (sweepBuffer.isEmpty() || sweepDispatched >= sweepTotal))
+            ) {
+                startSweep(now)
+            }
+            if (!sweepScansDone) {
+                sweepScansDone = true
+                runAnchorScans()
+            }
+            val pacer = sweepPacer ?: return 0
+            var budget = pacer.take(sweepTotal - sweepDispatched)
+            if (budget <= 0) return 0
+            val step = ArrayList<PoolRead>()
+            while (budget > 0) {
+                if (sweepBuffer.isEmpty()) {
+                    if (sweepAtEnd) break
+                    fillSweepBuffer()
+                    if (sweepBuffer.isEmpty() && sweepAtEnd) break
+                }
+                sweepBuffer.removeFirstOrNull()?.let {
+                    step.add(it)
+                    budget--
+                }
+            }
+            dispatchSweep(step)
+            sweepDispatched += step.size
+            return step.size
+        }
+    }
+
+    private fun startSweep(now: Instant) {
+        sweepStartedAt = now
+        sweepCursor = 0
+        sweepAtEnd = false
+        sweepScansDone = false
+        sweepDispatched = 0
+        sweepBuffer.clear()
+        sweepMints = readableTokens()
+        var total = 0
+        for (mint in sweepMints) total += registry.countOfMint(mint)
+        total += registry.priceSourceCount
+        sweepTotal = total
+        sweepPacer = SweepPacer(total, sweepTime, sweepTick)
+    }
+
+    private fun fillSweepBuffer() {
+        val before = sweepCursor
+        val page = registry.nextPoolsWithAnyToken(sweepCursor, PAGE_SIZE, sweepMints)
+        sweepCursor = page.nextId
+        if (page.nextId <= before) {
+            sweepAtEnd = true
+            return
+        }
+        for (pool in page.pools) {
+            val refs = ArrayList<VaultRef>(2)
+            addVaultsOf(pool, sweepMints, refs)
+            refs.forEach { sweepBuffer.addLast(PoolRead.Vault(it)) }
+            if (pool.spotPrice != null) sweepBuffer.addLast(PoolRead.Account(pool.address))
+        }
+    }
+
+    private fun dispatchSweep(items: List<PoolRead>) {
+        val vaults = ArrayList<VaultRef>()
+        val pools = ArrayList<Pubkey>()
+        for (item in items) {
+            when (item) {
+                is PoolRead.Vault -> vaults.add(item.ref)
+                is PoolRead.Account -> pools.add(item.pool)
+            }
+        }
+        readVaults(vaults, FIRST_PASS_PRIORITY)
+        readPoolAccounts(pools, FIRST_PASS_PRIORITY)
+    }
+
+    // ---- Helpers ----
+
+    private fun addVaultsOf(
+        pool: RegistryPool,
+        mints: Set<Pubkey>,
+        out: MutableCollection<VaultRef>,
+    ) {
+        if (pool.mintA in mints) out.add(VaultRef(pool.address, pool.dex, pool.vaultA, true))
+        if (pool.mintB in mints) out.add(VaultRef(pool.address, pool.dex, pool.vaultB, false))
+    }
+
+    private fun forEachPage(
+        mints: Set<Pubkey>,
+        consumer: (List<RegistryPool>) -> Unit,
+    ) {
+        var fromId = 0
+        while (!stopped) {
+            val page = registry.nextPoolsWithAnyToken(fromId, PAGE_SIZE, mints)
+            if (page.pools.isNotEmpty()) consumer(page.pools)
+            if (page.nextId <= fromId) break
+            fromId = page.nextId
+        }
+    }
+
+    /** The mints whose vaults the first pass and the sweep read: wrapped SOL and the anchors the reader was given. */
+    private fun readMints(): List<Pubkey> = (listOf(WRAPPED_SOL) + anchorMints).distinct()
+
+    /** The tokens whose vaults are read: every priced token, the anchors, and wrapped SOL (architecture.md 7.5). */
+    private fun readableTokens(): Set<Pubkey> {
+        val priced = priceRunner.pricedTokens()
+        val tokens = HashSet<Pubkey>(priced.size + anchorSet.size + 1)
+        tokens.addAll(priced)
+        tokens.addAll(anchorSet)
+        tokens.add(WRAPPED_SOL)
+        return tokens
+    }
+
+    private class VaultRef(
+        val pool: Pubkey,
+        val dex: String,
+        val vault: Pubkey,
+        val sideA: Boolean,
+    )
+
+    private sealed interface PoolRead {
+        class Vault(
+            val ref: VaultRef,
+        ) : PoolRead
+
+        class Account(
+            val pool: Pubkey,
+        ) : PoolRead
+    }
+
+    private class SweepPacer(
+        total: Int,
+        sweepTime: Duration,
+        tick: Duration,
+    ) {
+        private val perTick: Double =
+            if (total <= 0) 0.0 else total.toDouble() * tick.toNanos().toDouble() / sweepTime.toNanos().toDouble()
+        private var carry = 0.0
+
+        fun take(remaining: Int): Int {
+            if (remaining <= 0 || perTick <= 0.0) return 0
+            carry += perTick
+            val count = carry.toInt()
+            carry -= count
+            return minOf(count, remaining)
+        }
+    }
+
+    companion object {
+        /** Wrapped SOL; its vaults are always read (architecture.md 7.5). */
+        val WRAPPED_SOL: Pubkey = Pubkey.fromBase58("So11111111111111111111111111111111111111112")
+
+        /** The AMM v4 vault authority (architecture.md 7.5). */
+        const val RAYDIUM_AMM_DEX = "Raydium AMM v4"
+
+        /** The CPMM vault authority (architecture.md 7.5). */
+        const val RAYDIUM_CPMM_DEX = "Raydium CPMM"
+
+        private val VAULT_AUTHORITIES: Map<String, Pubkey> =
+            mapOf(
+                RAYDIUM_AMM_DEX to Pubkey.fromBase58("5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1"),
+                RAYDIUM_CPMM_DEX to Pubkey.fromBase58("GpMZbSM2GgvTKHJirzeGfMFoaZ8UR2X7F4v8vHTvxFbL"),
+            )
+
+        /** The amount of a token account: the `u64` at bytes 64 to 71, for both token programs (7.5). */
+        private val AMOUNT_SLICE = DataSlice(64, 8)
+
+        /** Priority 3: liquidity checks and new prices (architecture.md 7.6). */
+        private const val LIQUIDITY_PRIORITY = 3
+
+        /** Priority 3: the vaults of a token that gets a price while running (7.5). */
+        private const val NEW_PRICE_PRIORITY = 3
+
+        /** Priority 5: the sweep and the first pass (architecture.md 7.6). */
+        private const val FIRST_PASS_PRIORITY = 5
+
+        private const val MAX_PRICE_ROUNDS = 3
+        private const val MAX_READ_ADDRESSES = SolanaRpc.MAX_MULTIPLE_ACCOUNTS
+        private const val PAGE_SIZE = 1_000
+        private const val U64_SIZE = 8
+        private const val AWAIT_POLL_MILLIS = 100L
+        private const val STOP_WAIT_SECONDS = 5L
+        private const val PRUNE_THRESHOLD = 100_000
+        private val MINT_RETRY_GAP: Duration = Duration.ofMinutes(10)
+    }
+}
