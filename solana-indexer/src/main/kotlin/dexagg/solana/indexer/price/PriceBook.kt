@@ -33,8 +33,8 @@ internal class PriceBookResult(
     val pricedTokens: Set<Pubkey>,
     /**
      * Pools that a price round could use as a source (architecture.md 7.5): the other-token vault is worth at least
-     * 1,000 USD and the other token is priced, while the target token has no price. Their pool account is read for
-     * the spot price.
+     * 1,000 USD and the other token is priced, the target token has no price, and the pool has no spot price yet.
+     * Their pool account is read for the spot price.
      */
     val sourceCandidates: List<Pubkey>,
 )
@@ -110,10 +110,12 @@ internal class PriceBook(
                 if (otherDecimals == UNKNOWN) return
                 val value = worth(otherAmount, other, otherDecimals)
                 if (value < SOURCE_MIN_USD) return
-                // A pool is a source candidate while the target has no price; its pool account is read for the spot
-                // price (architecture.md 7.5), so a missing spot price does not remove it.
-                candidateIds.add(poolId)
-                if (spot == null) return
+                // Only a pool with no spot price yet is a source candidate (architecture.md 7.5): its pool account
+                // is read for the spot price. A pool whose spot price is known needs no read.
+                if (spot == null) {
+                    candidateIds.add(poolId)
+                    return
+                }
                 val targetDecimals = decimalsFor(target)
                 if (targetDecimals == UNKNOWN) return
                 val best = bestWorth[target]
