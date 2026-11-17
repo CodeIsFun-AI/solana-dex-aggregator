@@ -29,6 +29,14 @@ internal class PriceBookResult(
     val indexedCount: Int,
     /** Tokens whose decimals a price needed and [MintDecimals] did not give. The mint reader should read them. */
     val missingDecimals: Set<Pubkey>,
+    /** Every token with a price, the anchor mints included. */
+    val pricedTokens: Set<Pubkey>,
+    /**
+     * Pools that a price round could use as a source (architecture.md 7.5): the other-token vault is worth at least
+     * 1,000 USD and the other token is priced, while the target token has no price. Their pool account is read for
+     * the spot price.
+     */
+    val sourceCandidates: List<Pubkey>,
 )
 
 /**
@@ -54,6 +62,7 @@ internal class PriceBook(
         private val price = arrayOfNulls<BigDecimal>(tokenCount)
         private val decimalsOf = IntArray(tokenCount) { NOT_ASKED }
         private val missing = LinkedHashSet<Int>()
+        private val candidateIds = LinkedHashSet<Int>()
 
         fun execute(): PriceBookResult {
             for (anchor in anchorMints) {
@@ -88,19 +97,25 @@ internal class PriceBook(
             val bestPrice = HashMap<Int, BigDecimal>()
 
             fun consider(
+                poolId: Int,
                 other: Int,
                 target: Int,
                 otherAmount: Long,
-                spot: PriceFraction,
+                spot: PriceFraction?,
                 otherIsA: Boolean,
             ) {
                 val otherRound = roundOf[other]
                 if (otherRound < 0 || otherRound >= round || roundOf[target] != NO_PRICE) return
                 val otherDecimals = decimalsFor(other)
-                val targetDecimals = decimalsFor(target)
-                if (otherDecimals == UNKNOWN || targetDecimals == UNKNOWN) return
+                if (otherDecimals == UNKNOWN) return
                 val value = worth(otherAmount, other, otherDecimals)
                 if (value < SOURCE_MIN_USD) return
+                // A pool is a source candidate while the target has no price; its pool account is read for the spot
+                // price (architecture.md 7.5), so a missing spot price does not remove it.
+                candidateIds.add(poolId)
+                if (spot == null) return
+                val targetDecimals = decimalsFor(target)
+                if (targetDecimals == UNKNOWN) return
                 val best = bestWorth[target]
                 if (best != null && value <= best) return
                 val candidate = priceFromSpot(price[other]!!, spot, otherIsA, otherDecimals, targetDecimals) ?: return
@@ -108,10 +123,10 @@ internal class PriceBook(
                 bestPrice[target] = candidate
             }
             registry.forEachCompact(
-                CompactPoolConsumer { _, tokenA, tokenB, amountA, hasAmountA, amountB, hasAmountB, spot, _ ->
-                    if (spot == null || tokenA == tokenB) return@CompactPoolConsumer
-                    if (hasAmountA) consider(tokenA, tokenB, amountA, spot, true)
-                    if (hasAmountB) consider(tokenB, tokenA, amountB, spot, false)
+                CompactPoolConsumer { id, tokenA, tokenB, amountA, hasAmountA, amountB, hasAmountB, spot, _ ->
+                    if (tokenA == tokenB) return@CompactPoolConsumer
+                    if (hasAmountA) consider(id, tokenA, tokenB, amountA, spot, true)
+                    if (hasAmountB) consider(id, tokenB, tokenA, amountB, spot, false)
                 },
             )
             for ((token, value) in bestPrice) {
@@ -150,6 +165,8 @@ internal class PriceBook(
                 left = leftIds.map(view::poolAddress),
                 indexedCount = indexedCount,
                 missingDecimals = missing.mapTo(LinkedHashSet()) { view.mint(it) },
+                pricedTokens = prices.keys.toSet(),
+                sourceCandidates = candidateIds.map(view::poolAddress),
             )
         }
 
