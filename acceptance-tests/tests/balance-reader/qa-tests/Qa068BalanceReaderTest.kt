@@ -424,6 +424,10 @@ class Qa068BalanceReaderTest {
         putVault(p2.vaultA, usdc, AMM_AUTHORITY, 15_000_000_000L)
         server.slot = 500
         server.putAccount(ammAccount(p2.address, usdc, BalanceReader.WRAPPED_SOL, p2.vaultA, p2.vaultB))
+        // SOLANADEXA-104: a change gives a kept check; the next 5 s send makes it (architecture.md 7.5).
+        waitFor("the stream change is due") { target.isCheckDue(p2.address) }
+        clock.moveBy(Duration.ofSeconds(5))
+        target.sendChecks()
         waitFor("the stream change gave a liquidity check") {
             amountsRead(p2.address).amountA == BigInteger.valueOf(15_000_000_000L)
         }
@@ -435,6 +439,9 @@ class Qa068BalanceReaderTest {
         putVault(p2.vaultA, usdc, AMM_AUTHORITY, 1_000_000_000L)
         server.slot = 600
         server.putAccount(ammAccount(p2.address, usdc, BalanceReader.WRAPPED_SOL, p2.vaultA, p2.vaultB))
+        waitFor("the second stream change is due") { target.isCheckDue(p2.address) }
+        clock.moveBy(Duration.ofSeconds(5))
+        target.sendChecks()
         waitFor("the second stream change gave another check") {
             amountsRead(p2.address).amountA == BigInteger.valueOf(1_000_000_000L)
         }
@@ -509,6 +516,10 @@ class Qa068BalanceReaderTest {
         putVault(pool.vaultA, usdc, AMM_AUTHORITY, 21_000_000_000L)
         repeat(5) { target.onPoolChanged(pool.address, account) }
         target.onNewPools(listOf(pool.keys(RaydiumAmmAdapter.dexName)))
+        // SOLANADEXA-104: the check is kept and goes out with the next 5 s send (architecture.md 7.5).
+        waitFor("the first check is due") { target.isCheckDue(pool.address) }
+        clock.moveBy(Duration.ofSeconds(5))
+        target.sendChecks()
         waitFor("the first check reads the raised amount") {
             amountsRead(pool.address).amountA == BigInteger.valueOf(21_000_000_000L)
         }
@@ -518,6 +529,9 @@ class Qa068BalanceReaderTest {
         clock.moveBy(Duration.ofSeconds(60))
         putVault(pool.vaultA, usdc, AMM_AUTHORITY, 22_000_000_000L)
         target.onPoolChanged(pool.address, account)
+        waitFor("the second check is due") { target.isCheckDue(pool.address) }
+        clock.moveBy(Duration.ofSeconds(5))
+        target.sendChecks()
         waitFor("the second check reads the new amount") {
             amountsRead(pool.address).amountA == BigInteger.valueOf(22_000_000_000L)
         }
@@ -727,6 +741,10 @@ class Qa068BalanceReaderTest {
         val newPool = ammPool(usdc, BalanceReader.WRAPPED_SOL, 50_000_000_000L, 100_000_000_000L)
         recording.multipleAccounts.clear()
         target.onNewPools(listOf(newPool.keys(RaydiumAmmAdapter.dexName)))
+        // SOLANADEXA-104: the new pool's check is kept and sent with the next 5 s send (architecture.md 7.5).
+        waitFor("the new pool's check is due") { target.isCheckDue(newPool.address) }
+        clock.moveBy(Duration.ofSeconds(5))
+        target.sendChecks()
 
         waitFor("the check reads the new pool's priced vaults") {
             amountsRead(newPool.address).amountA == BigInteger.valueOf(50_000_000_000L)
