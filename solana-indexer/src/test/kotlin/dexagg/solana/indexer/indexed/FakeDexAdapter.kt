@@ -53,6 +53,9 @@ class FakeDexAdapter(
     /** The `lastAccounts` maps given to `liveAccounts`, by pool address, in order. */
     val lastAccountsSeen = ConcurrentHashMap<Pubkey, MutableList<Map<Pubkey, SolanaAccount?>>>()
 
+    /** Pools whose `liveAccounts` call throws, to test the warning line of a handled adapter failure. */
+    val failingLiveAccounts = ConcurrentHashMap.newKeySet<Pubkey>()
+
     override val discovery: PoolDiscovery = PoolDiscovery(POOL_ACCOUNT_SIZE, null, MINT_A, 64)
 
     override fun decodePool(
@@ -81,6 +84,7 @@ class FakeDexAdapter(
         poolAccount: SolanaAccount,
         lastAccounts: Map<Pubkey, SolanaAccount?>,
     ): List<Pubkey> {
+        if (static.address in failingLiveAccounts) throw IllegalStateException("the fake adapter cannot read them")
         lastAccountsSeen.computeIfAbsent(static.address) { CopyOnWriteArrayList() }.add(lastAccounts)
         return (static as FakePoolStatic).live
     }

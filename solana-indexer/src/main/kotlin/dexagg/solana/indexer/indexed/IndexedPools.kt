@@ -100,10 +100,12 @@ data class IndexedPoolView(
  *   slot held for the pool (from a read, or from a change, also one that waits) is ignored: no mark, no read. A newer
  *   change while one waits replaces it. The live accounts come from `liveAccounts(static, account, lastAccounts)`,
  *   with the live accounts of the last read as `lastAccounts` (ADR-016). An answer whose context slot is below the
- *   change slot is read again, at most [MAX_CHANGE_TRIES] times; then the pool waits for the full read.
- * * **Catch-up** (priority 2): a pool with no built data yet, or whose read time is before the `liveSince` of every
+ *   change slot is read again, at most 3 more times (4 reads in all, [MAX_CHANGE_TRIES]); then the pool waits for the
+ *   full read. The read time is the earliest of the stream message and the RPC answers used (5.4).
+ * * **Catch-up** (priority 2): a pool with no read time yet, or whose read time is before the `liveSince` of every
  *   live session (only while a session is live). Two steps: the pool account, then the live accounts (with
- *   `lastAccounts`) and the mints.
+ *   `lastAccounts`) and the mints. A pool-account answer with no pool account or no Clock sysvar is a build failure,
+ *   with that answer's received time as the read time (7.6 "Missing pool account").
  * * **Full read** (priority 4): every indexed pool once per [fullReadTime], in full calls ("Full calls", 7.6). The
  *   pools go in groups of [GROUP_SIZE]; one call reads the pool accounts of a group, then calls of [GROUP_SIZE] read
  *   their live accounts and mints. Each call also holds the Clock sysvar, so it holds 100 addresses. A group holds
@@ -219,13 +221,15 @@ class IndexedPools(
     }
 
     /**
-     * The pool account of [address] changed on the stream at [slot] (architecture.md 7.6). A change whose slot is not
-     * above the slot of the pool account held for the pool is ignored: no mark and no read (ADR-023).
+     * The pool account of [address] changed on the stream at [slot], received at [receivedAt] (architecture.md 7.6). A
+     * change whose slot is not above the slot of the pool account held for the pool is ignored: no mark and no read
+     * (ADR-023). The change's read time is the earliest of [receivedAt] and the RPC answers used (5.4).
      */
     fun onAccountChanged(
         address: Pubkey,
         slot: Long,
         account: Account,
+        receivedAt: Instant,
     ) {
         if (stopped) return
         val state = states[address] ?: return
@@ -236,6 +240,7 @@ class IndexedPools(
                 if (slot <= held) return
                 state.pendingSlot = slot
                 state.pendingAccount = changed
+                state.pendingReceivedAt = receivedAt
                 state.changeWaits = true
                 if (state.changeReading) return
                 state.changeReading = true
@@ -282,6 +287,7 @@ class IndexedPools(
     private fun readChange(state: PoolState) {
         var slot = 0L
         var account: SolanaAccount? = null
+        var receivedAt = Instant.EPOCH
         synchronized(state.lock) {
             val pending = state.pendingAccount
             if (pending == null) {
@@ -291,19 +297,21 @@ class IndexedPools(
             state.pendingAccount = null
             slot = state.pendingSlot
             account = pending
+            receivedAt = state.pendingReceivedAt
         }
-        readChangeAttempt(state, slot, checkNotNull(account), 1)
+        readChangeAttempt(state, slot, checkNotNull(account), receivedAt, 1)
     }
 
     private fun readChangeAttempt(
         state: PoolState,
         slot: Long,
         account: SolanaAccount,
+        receivedAt: Instant,
         attempt: Int,
     ) {
         val static = state.adapter.decodePool(state.keys.address, account)
         if (static == null) {
-            failWithoutRead(state, slot, "the pool account does not decode")
+            failWithoutRead(state, slot, receivedAt, "the pool account does not decode")
             finishChangeRead(state)
             return
         }
@@ -312,17 +320,18 @@ class IndexedPools(
             try {
                 state.adapter.liveAccounts(static, account, last).distinct()
             } catch (e: Exception) {
-                failWithoutRead(state, slot, "liveAccounts failed: ${e.message}")
+                failWithoutRead(state, slot, receivedAt, "liveAccounts failed: ${e.message}")
                 finishChangeRead(state)
                 return
             }
+        clearLiveAccountsFailure(state)
         val mints = mintsToRead(static, always = false)
         readAccounts(PRIORITY_CHANGE, live + mints) { answers ->
             val first = answers.values.firstOrNull()
             val contextSlot = first?.contextSlot ?: 0L
             if (first == null || contextSlot < slot) {
                 if (first != null && attempt < MAX_CHANGE_TRIES) {
-                    readChangeAttempt(state, slot, account, attempt + 1)
+                    readChangeAttempt(state, slot, account, receivedAt, attempt + 1)
                     return@readAccounts
                 }
                 // The answer stays behind the change: the pool waits for the full read (7.6).
@@ -338,7 +347,8 @@ class IndexedPools(
                 finishChangeRead(state, keepMark = true)
                 return@readAccounts
             }
-            val readTime = answers.values.minOf { it.receivedAt }
+            // The pool account came from the stream message: its received time counts too (5.4).
+            val readTime = minOf(receivedAt, answers.values.minOf { it.receivedAt })
             val result = buildPool(state, static, account, liveMap, buildClock, readTime)
             applyBuild(state, product(static, account, slot, liveMap, readTime, result))
             finishChangeRead(state)
@@ -370,12 +380,13 @@ class IndexedPools(
     private fun failWithoutRead(
         state: PoolState,
         slot: Long,
+        receivedAt: Instant,
         reason: String,
     ) {
         synchronized(state.lock) {
             if (slot < state.poolSlot) return
             state.poolSlot = slot
-            state.readTime = clock.instant()
+            state.readTime = receivedAt
             state.built = null
             state.failure = reason
             warnFailure(state, reason)
@@ -412,8 +423,26 @@ class IndexedPools(
         }
         readAccounts(PRIORITY_CATCH_UP, listOf(state.keys.address)) { firstAnswers ->
             val answer = firstAnswers[state.keys.address]
-            val account = answer?.account
+            if (answer == null) {
+                endCatchUp(state)
+                return@readAccounts
+            }
+            val account = answer.account
             if (account == null || answer.clock == null) {
+                // The pool left the chain, or the Clock sysvar is missing: a build failure with that answer's read
+                // time (7.6 "Missing pool account", 11). The read time ends the catch-up, so it does not repeat on
+                // every tick while the same sessions are live.
+                applyBuild(
+                    state,
+                    product(
+                        null,
+                        null,
+                        answer.contextSlot,
+                        emptyMap(),
+                        answer.receivedAt,
+                        BuildResult.Failed("the pool account or the Clock sysvar is missing"),
+                    ),
+                )
                 endCatchUp(state)
                 return@readAccounts
             }
@@ -438,9 +467,11 @@ class IndexedPools(
                 try {
                     state.adapter.liveAccounts(static, account, last).distinct()
                 } catch (e: Exception) {
+                    warnLiveAccountsFailure(state, e)
                     endCatchUp(state)
                     return@readAccounts
                 }
+            clearLiveAccountsFailure(state)
             val mints = mintsToRead(static, always = true)
             readAccounts(PRIORITY_CATCH_UP, live + mints) { answers ->
                 mints.forEach { readMint(it, answers[it]?.account) }
@@ -524,6 +555,9 @@ class IndexedPools(
         val addresses = LinkedHashSet<Pubkey>()
         for (state in group.pools) {
             val answer = answers[state.keys.address] ?: continue
+            // An answer older than the slot the indexer holds is skipped in this pass (7.6).
+            val held = synchronized(state.lock) { maxOf(state.poolSlot, state.pendingSlot) }
+            if (answer.contextSlot < held) continue
             val account = answer.account
             if (account == null || answer.clock == null) {
                 applyBuild(
@@ -539,16 +573,31 @@ class IndexedPools(
                 )
                 continue
             }
-            val held = synchronized(state.lock) { maxOf(state.poolSlot, state.pendingSlot) }
-            if (answer.contextSlot < held) continue
-            val static = state.adapter.decodePool(state.keys.address, account) ?: continue
+            val static = state.adapter.decodePool(state.keys.address, account)
+            if (static == null) {
+                // An account that cannot be decoded is a build failure, as in the change and catch-up paths (11).
+                applyBuild(
+                    state,
+                    product(
+                        null,
+                        account,
+                        answer.contextSlot,
+                        emptyMap(),
+                        answer.receivedAt,
+                        BuildResult.Failed("the pool account does not decode"),
+                    ),
+                )
+                continue
+            }
             val last = synchronized(state.lock) { state.liveAccounts }
             val live =
                 try {
                     state.adapter.liveAccounts(static, account, last).distinct()
                 } catch (e: Exception) {
+                    warnLiveAccountsFailure(state, e)
                     continue
                 }
+            clearLiveAccountsFailure(state)
             val mints = mintsToRead(static, always = true)
             plans.add(GroupPlan(state, static, account, answer.contextSlot, answer.receivedAt, answer.clock, live, mints))
             addresses.addAll(live)
@@ -662,6 +711,29 @@ class IndexedPools(
         if (state.lastWarnedFailure == reason) return
         state.lastWarnedFailure = reason
         log.warn("The indexed pool {} cannot be built: {}", state.keys.address, reason)
+    }
+
+    /** Logs one `WARN` for a handled `liveAccounts` failure, once per pool until the failure changes (11). */
+    private fun warnLiveAccountsFailure(
+        state: PoolState,
+        error: Exception,
+    ) {
+        val reason = error.toString()
+        val warn =
+            synchronized(state.lock) {
+                if (state.lastWarnedLiveAccountsFailure == reason) {
+                    false
+                } else {
+                    state.lastWarnedLiveAccountsFailure = reason
+                    true
+                }
+            }
+        if (warn) log.warn("The live accounts of the indexed pool {} cannot be read: {}", state.keys.address, reason)
+    }
+
+    /** Clears the last `liveAccounts` failure, so a later failure logs again. */
+    private fun clearLiveAccountsFailure(state: PoolState) {
+        synchronized(state.lock) { state.lastWarnedLiveAccountsFailure = null }
     }
 
     // ---- Tokens ----
@@ -840,15 +912,19 @@ class IndexedPools(
         /** The last warning line given for a build failure: one per pool until the failure changes (11). */
         var lastWarnedFailure: String? = null
 
+        /** The last `liveAccounts` failure that gave a warning line: one per pool until the failure changes. */
+        var lastWarnedLiveAccountsFailure: String? = null
+
         /** The time the data used by the last build was received (5.4), or `null` with no data yet. */
         var readTime: Instant? = null
 
         /** True while a change of this pool waits to be read. */
         var changeWaits: Boolean = false
 
-        /** A change that waits to be read: its pool account and slot. */
+        /** A change that waits to be read: its pool account, slot, and the time the stream message was received. */
         var pendingAccount: SolanaAccount? = null
         var pendingSlot: Long = 0
+        var pendingReceivedAt: Instant = Instant.EPOCH
 
         /** True while a change read of this pool runs. */
         var changeReading: Boolean = false
@@ -912,8 +988,8 @@ class IndexedPools(
         /** The most addresses of one work item of priority 1, 2, or 4: one address is the Clock sysvar. */
         const val MAX_WORK_ADDRESSES = 99
 
-        /** How many times a change read is done again while its answer stays behind the change slot (7.6). */
-        const val MAX_CHANGE_TRIES = 3
+        /** How many reads a change makes in all while its answer stays behind the change slot (7.6). */
+        const val MAX_CHANGE_TRIES = 4
 
         const val STOP_WAIT_SECONDS = 5L
     }

@@ -229,7 +229,7 @@ class IndexedPoolsIntegrationTest {
         recording.beforeCall = { _, _ ->
             server.slot = if (number.incrementAndGet() == 1) 400L else 1_600L
         }
-        indexedPools.onAccountChanged(fixture.address, 1_500, changedAccount(fixture, marker = 2))
+        indexedPools.onAccountChanged(fixture.address, 1_500, changedAccount(fixture, marker = 2), clock.instant())
 
         waitFor("the pool is built from the second answer") { builtMarker(fixture.address) == 2L }
         assertEquals(2, recording.calls.size, "the lagging read is done again")
@@ -247,19 +247,19 @@ class IndexedPoolsIntegrationTest {
         val heldByRead = server.slot
         waitForQuiet()
         recording.calls.clear()
-        indexedPools.onAccountChanged(fixture.address, heldByRead, changedAccount(fixture, marker = 2))
-        indexedPools.onAccountChanged(fixture.address, heldByRead - 1, changedAccount(fixture, marker = 2))
+        indexedPools.onAccountChanged(fixture.address, heldByRead, changedAccount(fixture, marker = 2), clock.instant())
+        indexedPools.onAccountChanged(fixture.address, heldByRead - 1, changedAccount(fixture, marker = 2), clock.instant())
         assertEquals(0, recording.calls.size, "no read for an old change")
         assertFalse(viewOf(fixture.address).changeWaits, "no mark for an old change")
 
-        // A change that waits: the answer stays behind the change slot, so it is read three times and then waits.
+        // A change that waits: the answer stays behind the change slot, so it is read four times and then waits.
         server.slot = 400
-        indexedPools.onAccountChanged(fixture.address, 1_500, changedAccount(fixture, marker = 2))
-        waitFor("three lagging answers") { recording.calls.size == 3 }
+        indexedPools.onAccountChanged(fixture.address, 1_500, changedAccount(fixture, marker = 2), clock.instant())
+        waitFor("four lagging answers") { recording.calls.size == 4 }
         waitFor("the change waits") { viewOf(fixture.address).changeWaits }
         val callsAfterWaiting = recording.calls.size
-        indexedPools.onAccountChanged(fixture.address, 1_500, changedAccount(fixture, marker = 3))
-        indexedPools.onAccountChanged(fixture.address, 1_499, changedAccount(fixture, marker = 3))
+        indexedPools.onAccountChanged(fixture.address, 1_500, changedAccount(fixture, marker = 3), clock.instant())
+        indexedPools.onAccountChanged(fixture.address, 1_499, changedAccount(fixture, marker = 3), clock.instant())
         assertEquals(callsAfterWaiting, recording.calls.size, "no read for a change that is not newer")
         assertTrue(viewOf(fixture.address).changeWaits, "the waiting change keeps its mark")
 
@@ -271,8 +271,8 @@ class IndexedPoolsIntegrationTest {
         waitFor("the full read builds the pool") { builtMarker(fixture.address) == 5L }
         waitFor("the full read clears the waiting mark") { !viewOf(fixture.address).changeWaits }
         val callsAfterFullRead = recording.calls.size
-        indexedPools.onAccountChanged(fixture.address, 2_000, changedAccount(fixture, marker = 6))
-        indexedPools.onAccountChanged(fixture.address, 1_999, changedAccount(fixture, marker = 6))
+        indexedPools.onAccountChanged(fixture.address, 2_000, changedAccount(fixture, marker = 6), clock.instant())
+        indexedPools.onAccountChanged(fixture.address, 1_999, changedAccount(fixture, marker = 6), clock.instant())
         assertEquals(callsAfterFullRead, recording.calls.size, "no read for a change at or below the full read's slot")
     }
 
@@ -354,7 +354,7 @@ class IndexedPoolsIntegrationTest {
             // A change that works brings the pool back.
             server.slot = 3_000
             putPoolAccount(fixture, marker = 2, status = 0)
-            indexedPools.onAccountChanged(fixture.address, 3_000, changedAccount(fixture, marker = 2))
+            indexedPools.onAccountChanged(fixture.address, 3_000, changedAccount(fixture, marker = 2), clock.instant())
             waitFor("the pool is built again") { builtMarker(fixture.address) == 2L }
         } finally {
             logger.detachAppender(appender)
@@ -374,7 +374,7 @@ class IndexedPoolsIntegrationTest {
 
         server.slot = 4_000
         putPoolAccount(fixture, marker = 2)
-        indexedPools.onAccountChanged(fixture.address, 4_000, changedAccount(fixture, marker = 2))
+        indexedPools.onAccountChanged(fixture.address, 4_000, changedAccount(fixture, marker = 2), clock.instant())
         waitFor("the change build") { builtMarker(fixture.address) == 2L }
 
         val second = adapter.lastAccountsSeen.getValue(fixture.address)[1]
@@ -398,7 +398,7 @@ class IndexedPoolsIntegrationTest {
 
         server.slot = 5_000
         putPoolAccount(fixture, marker = 2)
-        indexedPools.onAccountChanged(fixture.address, 5_000, changedAccount(fixture, marker = 2))
+        indexedPools.onAccountChanged(fixture.address, 5_000, changedAccount(fixture, marker = 2), clock.instant())
         waitFor("the change build") { builtMarker(fixture.address) == 2L }
         assertBuildContext(adapter.builds.last(), "change")
     }
@@ -444,7 +444,7 @@ class IndexedPoolsIntegrationTest {
         assertTrue(indexedPools.view().none { it.address == fixture.address }, "the view holds no entry for it")
 
         recording.calls.clear()
-        indexedPools.onAccountChanged(fixture.address, 9_000, changedAccount(fixture, marker = 2))
+        indexedPools.onAccountChanged(fixture.address, 9_000, changedAccount(fixture, marker = 2), clock.instant())
         waitForQuiet()
         assertEquals(0, recording.calls.size, "a change of a pool that left gives no read")
     }
@@ -460,7 +460,7 @@ class IndexedPoolsIntegrationTest {
         // A change brings the held pool account slot to 5,000.
         server.slot = 5_000
         putPoolAccount(fixture, marker = 2)
-        indexedPools.onAccountChanged(fixture.address, 5_000, changedAccount(fixture, marker = 2))
+        indexedPools.onAccountChanged(fixture.address, 5_000, changedAccount(fixture, marker = 2), clock.instant())
         waitFor("the change build") { builtMarker(fixture.address) == 2L }
         waitForQuiet()
 
@@ -511,6 +511,163 @@ class IndexedPoolsIntegrationTest {
         val saved = store.loadTokens().associateBy { it.mint }
         assertEquals("IDX", saved[mintA]?.symbol, "the symbol is in the store after the saver's flush")
         assertEquals("", saved[mintB]?.symbol)
+    }
+
+    @Test
+    fun `the change read time is the earliest of the stream message and the RPC answers`() {
+        newIndexedPools()
+        val fixture = addPool(marker = 1)
+        join(fixture)
+        waitFor("the catch-up build") { builtMarker(fixture.address) == 1L }
+        waitForQuiet()
+
+        clock.advance(Duration.ofSeconds(5))
+        val streamReceivedAt = clock.instant()
+        clock.advance(Duration.ofSeconds(2))
+        server.slot = 6_000
+        putPoolAccount(fixture, marker = 2)
+        indexedPools.onAccountChanged(fixture.address, 6_000, changedAccount(fixture, marker = 2), streamReceivedAt)
+
+        waitFor("the change build") { builtMarker(fixture.address) == 2L }
+        assertEquals(
+            streamReceivedAt,
+            adapter.builds
+                .last()
+                .context.dataTime,
+            "the earliest received time: the stream message, not only the RPC answer (5.4)",
+        )
+    }
+
+    @Test
+    fun `a catch-up whose pool account is missing is a build failure with one WARN and does not repeat`() {
+        var sessions: List<LiveSessionSource.Session> = emptyList()
+        newIndexedPools(liveSessions = LiveSessionSource { sessions })
+        indexedPools.start()
+        val fixture = addPool(marker = 1)
+        join(fixture)
+        waitFor("the first build") { builtMarker(fixture.address) == 1L }
+        waitForQuiet()
+
+        // The pool leaves the chain; a session that started after the read makes a catch-up due.
+        server.removeAccount(fixture.address.toBase58())
+        sessions = listOf(LiveSessionSource.Session("new", now.plusSeconds(1)))
+        val logger = LoggerFactory.getLogger(IndexedPools::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            clock.advance(Duration.ofSeconds(10))
+            indexedPools.tick()
+            waitFor("the catch-up failure") { viewOf(fixture.address).data is IndexedPoolData.Failed }
+            waitForQuiet()
+            val failed = assertIs<IndexedPoolData.Failed>(viewOf(fixture.address).data)
+            assertEquals("the pool account or the Clock sysvar is missing", failed.reason)
+            assertEquals(clock.instant(), failed.readTime, "the answer's received time (5.4)")
+            assertEquals(1, warnings(appender, fixture.address).size, "one WARN for the missing account")
+
+            // The next ticks start no catch-up while the same session is live.
+            val calls = recording.calls.size
+            clock.advance(Duration.ofSeconds(5))
+            indexedPools.tick()
+            waitForQuiet()
+            assertEquals(calls, recording.calls.size, "no new catch-up while the same session is live")
+            assertEquals(1, warnings(appender, fixture.address).size, "no second WARN")
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+        }
+    }
+
+    @Test
+    fun `a pool account that does not decode in a full read is a build failure with one WARN`() {
+        newIndexedPools(fullReadTime = Duration.ofSeconds(60))
+        indexedPools.start()
+        val fixture = addPool(marker = 1)
+        join(fixture)
+        waitFor("the first build") { builtMarker(fixture.address) == 1L }
+        waitForQuiet()
+
+        // The pool account no longer decodes (wrong tag): the full read must not keep the old pool as built.
+        putAccount(fixture.address, ByteArray(FakeDexAdapter.POOL_ACCOUNT_SIZE))
+        val logger = LoggerFactory.getLogger(IndexedPools::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            clock.advance(Duration.ofSeconds(60))
+            indexedPools.tick()
+            waitFor("the full read failure") { viewOf(fixture.address).data is IndexedPoolData.Failed }
+            waitForQuiet()
+            val failed = assertIs<IndexedPoolData.Failed>(viewOf(fixture.address).data)
+            assertEquals("the pool account does not decode", failed.reason)
+            assertEquals(clock.instant(), failed.readTime, "the answer's received time (5.4)")
+            assertEquals(1, warnings(appender, fixture.address).size, "one WARN for the decode failure")
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+        }
+    }
+
+    @Test
+    fun `a liveAccounts failure in a catch-up gives one WARN and keeps the pool's data`() {
+        var sessions: List<LiveSessionSource.Session> = emptyList()
+        newIndexedPools(liveSessions = LiveSessionSource { sessions })
+        indexedPools.start()
+        val fixture = addPool(marker = 1)
+        join(fixture)
+        waitFor("the first build") { builtMarker(fixture.address) == 1L }
+        waitForQuiet()
+
+        adapter.failingLiveAccounts.add(fixture.address)
+        sessions = listOf(LiveSessionSource.Session("new", now.plusSeconds(1)))
+        val logger = LoggerFactory.getLogger(IndexedPools::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            clock.advance(Duration.ofSeconds(10))
+            indexedPools.tick()
+            waitFor("the warning") { warnings(appender, fixture.address).isNotEmpty() }
+            waitForQuiet()
+            assertEquals(1L, builtMarker(fixture.address), "the pool keeps its data")
+
+            // The same failure on the next tick gives no second line.
+            clock.advance(Duration.ofSeconds(5))
+            indexedPools.tick()
+            waitForQuiet()
+            assertEquals(1, warnings(appender, fixture.address).size, "one WARN until the failure changes")
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+        }
+    }
+
+    @Test
+    fun `a liveAccounts failure in a full read gives one WARN and keeps the pool's data`() {
+        newIndexedPools(fullReadTime = Duration.ofSeconds(60))
+        indexedPools.start()
+        val fixture = addPool(marker = 1)
+        join(fixture)
+        waitFor("the first build") { builtMarker(fixture.address) == 1L }
+        waitForQuiet()
+
+        adapter.failingLiveAccounts.add(fixture.address)
+        val logger = LoggerFactory.getLogger(IndexedPools::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            clock.advance(Duration.ofSeconds(60))
+            indexedPools.tick()
+            waitFor("the warning") { warnings(appender, fixture.address).isNotEmpty() }
+            waitForQuiet()
+            assertEquals(1L, builtMarker(fixture.address), "the pool keeps its data")
+
+            // The same failure on the next full read gives no second line.
+            clock.advance(Duration.ofSeconds(60))
+            indexedPools.tick()
+            waitForQuiet()
+            assertEquals(1, warnings(appender, fixture.address).size, "one WARN until the failure changes")
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+        }
     }
 
     // ---- Fixtures ----
@@ -690,7 +847,7 @@ class IndexedPoolsIntegrationTest {
                 ),
                 { event ->
                     if (event is StreamEvent.AccountChanged) {
-                        indexedPools.onAccountChanged(Pubkey.fromBase58(event.address), event.slot, event.account)
+                        indexedPools.onAccountChanged(Pubkey.fromBase58(event.address), event.slot, event.account, event.receivedAt)
                     }
                 },
                 clock,
@@ -704,6 +861,12 @@ class IndexedPoolsIntegrationTest {
     // ---- Reading the result ----
 
     private fun viewOf(address: Pubkey): IndexedPoolView = indexedPools.view().first { it.address == address }
+
+    /** The `WARN` lines of [appender] that name [address]. */
+    private fun warnings(
+        appender: ListAppender<ILoggingEvent>,
+        address: Pubkey,
+    ): List<ILoggingEvent> = appender.list.filter { it.level == Level.WARN && it.formattedMessage.contains(address.toBase58()) }
 
     private fun builtMarker(address: Pubkey): Long? {
         val data = viewOf(address).data
