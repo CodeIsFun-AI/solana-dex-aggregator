@@ -13,6 +13,8 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -57,6 +59,17 @@ internal class StreamHub private constructor(
 
     private val nextSubscriptionId = AtomicLong(1)
     private val started = CountDownLatch(1)
+
+    /**
+     * One lock per connection. The hub holds it while it adds a subscription and sends the answer to its
+     * subscribe request, and while it sends a message on that connection. So the answer goes out before any
+     * notification of that subscription, as on Solana, also when the slot changes or an account is put at the
+     * same moment on another thread (architecture.md 4.4, fixed detail "Order of an answer and notifications").
+     * Java-WebSocket sends the messages of one connection in the order of the `send` calls (SOLANADEXA-106).
+     */
+    private val connectionLocks: MutableMap<WebSocket, Any> = Collections.synchronizedMap(WeakHashMap())
+
+    private fun lockFor(conn: WebSocket): Any = connectionLocks.computeIfAbsent(conn) { Any() }
 
     /** Every stream request that has a method, in the order received, from every connection, in every stream mode. */
     private val keptRequests = ArrayList<StreamRequest>()
@@ -242,11 +255,15 @@ internal class StreamHub private constructor(
         // Every request that has a method is kept, also a bad one, in the order received (architecture.md 4.4).
         val params = request.get("params")
         synchronized(keptRequests) { keptRequests += StreamRequest(method, params?.deepCopy()) }
-        try {
-            val result = handle(conn, method, request.get("params"))
-            answer(answeringMode, conn, resultReply(id, result))
-        } catch (e: JsonRpcError) {
-            answer(answeringMode, conn, errorReply(id, e.code, e.message))
+        // The subscription is added and its answer is sent while this connection's lock is held, so that no
+        // notification of it can go out in between (SOLANADEXA-106).
+        synchronized(lockFor(conn)) {
+            try {
+                val result = handle(conn, method, request.get("params"))
+                answer(answeringMode, conn, resultReply(id, result))
+            } catch (e: JsonRpcError) {
+                answer(answeringMode, conn, errorReply(id, e.code, e.message))
+            }
         }
     }
 
@@ -390,8 +407,13 @@ internal class StreamHub private constructor(
         conn: WebSocket,
         body: ObjectNode,
     ) {
-        if (!conn.isOpen) return
-        runCatching { conn.send(Json.mapper.writeValueAsString(body)) }
+        // Every message of one connection goes out under its lock, in the order of the `send` calls. So a
+        // notification waits for the answer of a subscribe request that is being handled on this connection
+        // (architecture.md 4.4, "Order of an answer and notifications"; SOLANADEXA-106).
+        synchronized(lockFor(conn)) {
+            if (!conn.isOpen) return
+            runCatching { conn.send(Json.mapper.writeValueAsString(body)) }
+        }
     }
 
     private fun resultReply(
