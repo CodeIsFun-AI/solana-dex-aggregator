@@ -597,12 +597,14 @@ class BalanceReader(
             if (!sweepScansDone) {
                 sweepScansDone = true
                 runAnchorScans()
+                // stop() may come while the scans wait for a failed call: then no read is added (7.5, class rule).
+                if (stopped) return 0
             }
             if (sweepDone) return 0
             val elapsedNow = Duration.between(checkNotNull(sweepStartedAt), now)
             var budget = allowedCalls(elapsedNow) - sweepCallsSent
             var sent = 0
-            while (budget > 0 && !sweepDone) {
+            while (budget > 0 && !sweepDone && !stopped) {
                 while (sweepBuffer.isEmpty() && !sweepAtEnd) fillSweepBuffer()
                 val item = sweepBuffer.removeFirstOrNull()
                 if (item == null) {

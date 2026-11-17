@@ -658,6 +658,30 @@ class BalanceReaderIntegrationTest {
     }
 
     @Test
+    fun `7_5 stop during the sweep's scan retry sends no getMultipleAccounts call`() {
+        val usdc = mint(6)
+        putMint(BalanceReader.WRAPPED_SOL, 9)
+        ammPool(usdc, BalanceReader.WRAPPED_SOL, 20_000_000_000L, 200_000_000_000L)
+        // A CLMM vault of wrapped SOL: the sweep reads it with gMA, so the tick has a call to send after its scans.
+        clmmPool(usdc, BalanceReader.WRAPPED_SOL, 30_000_000_000L, 30_000_000_000L)
+        server.mode = FakeRpcMode.DOWN
+
+        val reader = newReader(listOf(usdc, usdtMint))
+        recording.multipleAccounts.clear()
+        var result: Int? = null
+        val sweep = Thread { result = reader.sweepTick() }
+        sweep.start()
+        waitFor("the sweep's token-account call was tried") { server.requestCount("getTokenAccountsByOwner") >= 1 }
+        val before = recording.multipleAccounts.size
+
+        reader.stop()
+        sweep.join(5_000)
+        assertFalse(sweep.isAlive, "stop ends the sweep's retry wait")
+        assertEquals(0, result, "a sweep tick stopped during its scans returns 0")
+        assertEquals(before, recording.multipleAccounts.size, "no getMultipleAccounts call goes out after stop")
+    }
+
+    @Test
     fun `the first pass and the sweep take their mints from the anchor list they are given`() {
         val custom = mint(6)
         val usdc = mint(6)
