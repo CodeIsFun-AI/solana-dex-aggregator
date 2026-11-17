@@ -25,7 +25,7 @@ const SCENARIOS: Array<[string, string]> = [
   ['Q-065-12', 'the new pool hook gets each new pool once'],
   ['Q-065-13', 'the stream does not add an account that decodePool refuses'],
   ['Q-065-14', 'start runs rounds on its own thread, retries a failed DEX, runs every interval'],
-  ['Q-065-15', 'a save error does not stop discovery; pools are saved with the next save'],
+  ['Q-065-15', 'a save error does not stop discovery and the waiting pools are saved by a later write'],
 ]
 
 interface CaseResult {

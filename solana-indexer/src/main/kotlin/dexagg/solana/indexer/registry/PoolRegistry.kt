@@ -51,6 +51,15 @@ internal fun interface CompactPoolConsumer {
     )
 }
 
+/**
+ * One step of the saver's scan for pools that wait to be saved as new (architecture.md 7.10). [nextId] is the record
+ * number after the last one examined; the next step starts there.
+ */
+internal class UnsavedNewBatch(
+    val nextId: Int,
+    val pools: List<RegistryPool>,
+)
+
 /** Mints and pool addresses of the numbers in a compact scan. */
 internal interface TokenView {
     val tokenCount: Int
@@ -85,9 +94,16 @@ class PoolRegistry {
     private var freeHead = 0
     private var liveCount = 0
     private var generation = 0
+    private var unsavedNew = 0
 
     /** The number of pools. */
     val size: Int get() = lock.read { liveCount }
+
+    /**
+     * The number of live pools that wait to be saved as new (architecture.md 7.10). The mark is one bit in the pool's
+     * record, so a million waiting pools add no memory to what the registry already holds.
+     */
+    val unsavedNewCount: Int get() = lock.read { unsavedNew }
 
     /** The number of different mints in the token table. */
     val tokenCount: Int get() = lock.read { tokenKeys.count }
@@ -215,6 +231,79 @@ class PoolRegistry {
             if (id < 0) false else true.also { delete(id) }
         }
 
+    /**
+     * Marks the pool as waiting to be saved as new (architecture.md 7.10), with the note number [note]. A pool that
+     * already waits keeps its first note number. Returns false when the address is not in the registry.
+     */
+    internal fun markUnsavedNew(
+        address: Pubkey,
+        note: Long,
+    ): Boolean =
+        lock.write {
+            val id = find(RecordStore.Key.of(address.toBytes()))
+            if (id < 0) {
+                false
+            } else {
+                if (!hasFlag(id, FLAG_UNSAVED_NEW)) {
+                    setFlag(id, FLAG_UNSAVED_NEW, true)
+                    records.putLong(id, NOTE_AT, note)
+                    unsavedNew++
+                }
+                true
+            }
+        }
+
+    /**
+     * True when a pool waits to be saved as new and was noted before [note] (architecture.md 7.10 rule 4). The scan
+     * stops at the first such pool; it is only made when a state key waits.
+     */
+    internal fun hasUnsavedNewNotedBefore(note: Long): Boolean =
+        lock.read {
+            if (unsavedNew == 0) return@read false
+            var id = 0
+            while (id < records.count) {
+                if (hasFlag(id, FLAG_LIVE) &&
+                    hasFlag(id, FLAG_UNSAVED_NEW) &&
+                    records.getLong(id, NOTE_AT) < note
+                ) {
+                    return@read true
+                }
+                id++
+            }
+            false
+        }
+
+    /** Drops the waiting mark of the pool, after its data is saved. Returns false when the pool has no mark. */
+    internal fun clearUnsavedNew(address: Pubkey): Boolean =
+        lock.write {
+            val id = find(RecordStore.Key.of(address.toBytes()))
+            if (id < 0 || !hasFlag(id, FLAG_UNSAVED_NEW)) {
+                false
+            } else {
+                setFlag(id, FLAG_UNSAVED_NEW, false)
+                unsavedNew--
+                true
+            }
+        }
+
+    /**
+     * Gives up to [limit] live pools that wait to be saved as new, starting at record [fromId]. Records below
+     * [fromId] are not examined, so one pass of the saver never builds or reads the whole registry at once.
+     */
+    internal fun nextUnsavedNew(
+        fromId: Int,
+        limit: Int,
+    ): UnsavedNewBatch =
+        lock.read {
+            val pools = ArrayList<RegistryPool>(minOf(limit, unsavedNew))
+            var id = fromId
+            while (id < records.count && pools.size < limit) {
+                if (hasFlag(id, FLAG_LIVE) && hasFlag(id, FLAG_UNSAVED_NEW)) pools.add(read(id))
+                id++
+            }
+            UnsavedNewBatch(id, pools)
+        }
+
     /** Sets the last read amounts and the read time of a pool. Returns false when the pool is not in the registry. */
     fun setAmounts(
         address: Pubkey,
@@ -337,6 +426,7 @@ class PoolRegistry {
         unlinkToken(id, 0)
         if (records.getInt(id, MINT_B) != records.getInt(id, MINT_A)) unlinkToken(id, 1)
         spotPrices.remove(id)
+        if (hasFlag(id, FLAG_UNSAVED_NEW)) unsavedNew--
         records.clear(id)
         records.putInt(id, NEXT, freeHead)
         freeHead = id + 1
@@ -538,13 +628,15 @@ class PoolRegistry {
         const val DEX = 144
         const val FLAGS = 145
         const val MARK = 146 // the round that last saw the pool
-        const val RECORD_SIZE = 152
+        const val NOTE_AT = 148 // the saver's note number of the "waiting to be saved as new" mark
+        const val RECORD_SIZE = 156
 
         const val FLAG_LIVE = 1
         const val FLAG_INDEXED = 2
         const val FLAG_AMOUNT_A = 4
         const val FLAG_AMOUNT_B = 8
         const val FLAG_READ_AT = 16
+        const val FLAG_UNSAVED_NEW = 32
 
         const val NO_AMOUNT_BITS = 0L
         const val MAX_GENERATION = 250

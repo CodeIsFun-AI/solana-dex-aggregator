@@ -12,6 +12,7 @@ import dexagg.solana.indexer.registry.PoolRegistry
 import dexagg.solana.indexer.store.InMemoryIndexStore
 import dexagg.solana.indexer.store.IndexStateKeys
 import dexagg.solana.indexer.store.IndexStoreException
+import dexagg.solana.indexer.store.Saver
 import dexagg.solana.rpc.Account
 import dexagg.solana.rpc.AccountFilter
 import dexagg.solana.rpc.DataSlice
@@ -45,8 +46,10 @@ class DiscoveryServiceIntegrationTest {
     private lateinit var client: SolanaRpcClient
     private lateinit var store: InMemoryIndexStore
     private lateinit var registry: PoolRegistry
+    private lateinit var saver: Saver
     private val listened = CopyOnWriteArrayList<PoolKeys>()
     private val services = mutableListOf<DiscoveryService>()
+    private val savers = mutableListOf<Saver>()
 
     @BeforeEach
     fun setUp() {
@@ -59,6 +62,7 @@ class DiscoveryServiceIntegrationTest {
     @AfterEach
     fun tearDown() {
         services.forEach { it.stop() }
+        savers.forEach { it.stop() }
         client.close()
         server.stop()
     }
@@ -67,7 +71,11 @@ class DiscoveryServiceIntegrationTest {
         rpc: SolanaRpc = client,
         interval: Duration = Duration.ofHours(6),
         retryDelay: Duration = Duration.ofMinutes(1),
-    ) = DiscoveryService(rpc, adapters, registry, store, clock, interval, { listened.addAll(it) }, retryDelay).also { services.add(it) }
+    ): DiscoveryService {
+        saver = Saver(registry, store, clock).also { savers.add(it) }
+        return DiscoveryService(rpc, adapters, registry, store, saver, clock, interval, { listened.addAll(it) }, retryDelay)
+            .also { services.add(it) }
+    }
 
     private fun address(
         seed: Int,
@@ -157,6 +165,7 @@ class DiscoveryServiceIntegrationTest {
             }
         }
         assertEquals(adapters.map { it.dexName }.toSet(), mutableSetOf<String>().also { s -> registry.forEach { s.add(it.dex) } })
+        assertTrue(saver.flush())
         val saved = mutableListOf<dexagg.solana.indexer.store.StoredPool>()
         store.loadPools { saved.add(it) }
         assertEquals(15, saved.size)
@@ -186,6 +195,7 @@ class DiscoveryServiceIntegrationTest {
         putPools(1)
         assertNull(store.getState(IndexStateKeys.LAST_DISCOVERY_AT))
         service().runRound()
+        assertTrue(saver.flush())
         assertEquals(now.toString(), store.getState(IndexStateKeys.LAST_DISCOVERY_AT))
     }
 
@@ -212,6 +222,7 @@ class DiscoveryServiceIntegrationTest {
         val found = assertNotNull(registry.get(newAddress))
         assertEquals(RaydiumAmmAdapter.dexName, found.dex)
         assertEquals(listOf(found.keys()), listened.toList())
+        assertTrue(saver.flush())
         val saved = mutableListOf<dexagg.solana.indexer.store.StoredPool>()
         store.loadPools { saved.add(it) }
         assertTrue(saved.any { it.address == newAddress })
@@ -269,6 +280,7 @@ class DiscoveryServiceIntegrationTest {
         assertEquals(DiscoveryResult(0, 1, emptyList()), result)
         assertEquals(9, registry.size)
         assertFalse(registry.contains(Pubkey.fromBase58(gone.pubkey)))
+        assertTrue(saver.flush())
         val saved = mutableListOf<dexagg.solana.indexer.store.StoredPool>()
         store.loadPools { saved.add(it) }
         assertEquals(9, saved.size)
@@ -281,6 +293,7 @@ class DiscoveryServiceIntegrationTest {
         val flaky = FlakyRpc(client)
         val service = service(flaky)
         service.runRound()
+        assertTrue(saver.flush())
         val goneCpmm = pools.getValue(RaydiumCpmmAdapter)[0]
         server.removeAccount(goneCpmm.pubkey)
         val lastBefore = store.getState(IndexStateKeys.LAST_DISCOVERY_AT)
@@ -293,6 +306,7 @@ class DiscoveryServiceIntegrationTest {
         assertEquals(listOf(OrcaWhirlpoolsAdapter().dexName), failed.failedDexes)
         assertEquals(0, failed.removedPools)
         assertEquals(10, registry.size)
+        assertTrue(saver.flush())
         assertEquals(10, mutableListOf<Any>().also { l -> store.loadPools { l.add(it) } }.size)
         assertEquals(4L, server.requestCount("getProgramAccounts"))
 
@@ -304,6 +318,7 @@ class DiscoveryServiceIntegrationTest {
         assertEquals(1L, server.requestCount("getProgramAccounts"))
         assertEquals(9, registry.size)
         assertFalse(registry.contains(Pubkey.fromBase58(goneCpmm.pubkey)))
+        assertTrue(saver.flush())
         assertNotNull(store.getState(IndexStateKeys.LAST_DISCOVERY_AT))
         assertEquals(lastBefore, store.getState(IndexStateKeys.LAST_DISCOVERY_AT)) // fixed clock: same text
     }
@@ -368,7 +383,8 @@ class DiscoveryServiceIntegrationTest {
                     return 1
                 }
             }
-        val service = DiscoveryService(scripted, listOf(amm), registry, store, clock, Duration.ofHours(6))
+        val localSaver = Saver(registry, store, clock).also { savers.add(it) }
+        val service = DiscoveryService(scripted, listOf(amm), registry, store, localSaver, clock, Duration.ofHours(6))
         service.runRound()
         assertEquals(2, registry.size)
 
@@ -380,8 +396,9 @@ class DiscoveryServiceIntegrationTest {
         assertFalse(registry.contains(poolB))
     }
 
+    /** QA notice tech-lead-qa 025: a pool found while the store fails is saved by the next write, with no new pool. */
     @Test
-    fun `a save error does not stop discovery, and the pools are saved with the next save`() {
+    fun `QA 025 a pool found while the store fails is saved by the next write once the store works`() {
         putPools(2)
         val service = service()
         store.failWith = IndexStoreException("database down")
@@ -390,13 +407,16 @@ class DiscoveryServiceIntegrationTest {
 
         assertEquals(10, result.newPools)
         assertEquals(10, registry.size)
+        assertFalse(saver.flush())
         store.failWith = null
-        val lost = poolAccount(RaydiumAmmAdapter, 4444).also { server.putAccount(it) }
-        service.runRound()
+        assertTrue(mutableListOf<Any>().also { l -> store.loadPools { l.add(it) } }.isEmpty())
+
+        // The store works again. No new pool comes, and no other change: the next write saves what waits.
+        assertTrue(saver.writeNow())
         val saved = mutableListOf<dexagg.solana.indexer.store.StoredPool>()
         store.loadPools { saved.add(it) }
-        assertEquals(11, saved.size)
-        assertTrue(saved.any { it.address.toBase58() == lost.pubkey })
+        assertEquals(10, saved.size)
+        assertEquals(now.toString(), store.getState(IndexStateKeys.LAST_DISCOVERY_AT))
     }
 
     @Test
@@ -408,10 +428,14 @@ class DiscoveryServiceIntegrationTest {
 
         service.start()
         waitFor("four DEXes in the registry") { registry.size == 8 }
+        assertTrue(saver.flush())
         assertNull(store.getState(IndexStateKeys.LAST_DISCOVERY_AT))
 
         flaky.failProgram = null
-        waitFor("the retry to finish the round") { registry.size == 10 && store.getState(IndexStateKeys.LAST_DISCOVERY_AT) != null }
+        waitFor("the retry to finish the round") {
+            saver.flush()
+            store.getState(IndexStateKeys.LAST_DISCOVERY_AT) != null
+        }
         service.stop()
     }
 
