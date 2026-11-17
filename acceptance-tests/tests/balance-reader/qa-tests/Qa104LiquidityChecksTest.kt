@@ -449,9 +449,12 @@ class Qa104LiquidityChecksTest {
         clock.moveBy(Duration.ofSeconds(49))
         assertEquals(now.plusSeconds(120), clock.instant())
         assertEquals(1, target.sendChecks(), "the kept check is sent when the 60 s end comes")
-        waitFor("the kept check reads the new amount") {
-            registry.get(pool.address)!!.amountA == BigInteger.valueOf(23_000_000_000L)
-        }
+        waitFor("the kept check is made") { countRequested(pool.vaultA) == 3 }
+        assertEquals(
+            BigInteger.valueOf(23_000_000_000L),
+            registry.get(pool.address)!!.amountA,
+            "the kept check reads the vault's current amount",
+        )
         assertEquals(3, countRequested(pool.vaultA), "one check per 60 s, whatever changes came")
     }
 
