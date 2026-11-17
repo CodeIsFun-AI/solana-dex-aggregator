@@ -460,6 +460,9 @@ class BalanceReaderIntegrationTest {
         putVault(p2.vaultA, usdc, ammAuthority, 50_000_000_000L)
         server.slot = 500
         server.putAccount(ammAccount(p2.address, usdc, BalanceReader.WRAPPED_SOL, p2.vaultA, p2.vaultB))
+        waitFor("the stream change is due") { reader.isCheckDue(p2.address) }
+        clock.advance(Duration.ofSeconds(5))
+        reader.sendChecks()
         waitFor("the check read the raised amount") {
             registry.get(p2.address)!!.amountA == BigInteger.valueOf(50_000_000_000L)
         }
@@ -471,6 +474,9 @@ class BalanceReaderIntegrationTest {
         putVault(p2.vaultA, usdc, ammAuthority, 1_000_000_000L)
         server.slot = 600
         server.putAccount(ammAccount(p2.address, usdc, BalanceReader.WRAPPED_SOL, p2.vaultA, p2.vaultB))
+        waitFor("the stream change is due again") { reader.isCheckDue(p2.address) }
+        clock.advance(Duration.ofSeconds(5))
+        reader.sendChecks()
         waitFor("the check read the lower amount") {
             registry.get(p2.address)!!.amountA == BigInteger.valueOf(1_000_000_000L)
         }
@@ -490,14 +496,168 @@ class BalanceReaderIntegrationTest {
         val poolAccount = streamAccountOf(p1.address)
         putVault(p1.vaultA, usdc, ammAuthority, 21_000_000_000L)
         repeat(3) { reader.onPoolChanged(p1.address, poolAccount) }
+        clock.advance(Duration.ofSeconds(5))
+        reader.sendChecks()
         waitFor("the first check") { registry.get(p1.address)!!.amountA == BigInteger.valueOf(21_000_000_000L) }
         assertEquals(1, countVaultReads(p1.vaultA), "one check in the 60 s gap")
+
+        // More changes inside the 60 s gap keep the one check, and none goes out.
+        repeat(3) {
+            clock.advance(Duration.ofSeconds(16))
+            reader.onPoolChanged(p1.address, poolAccount)
+            reader.sendChecks()
+        }
+        assertEquals(1, countVaultReads(p1.vaultA), "the kept check is not sent before the gap ends")
 
         clock.advance(Duration.ofSeconds(60))
         putVault(p1.vaultA, usdc, ammAuthority, 22_000_000_000L)
         reader.onPoolChanged(p1.address, poolAccount)
+        clock.advance(Duration.ofSeconds(5))
+        reader.sendChecks()
         waitFor("the second check") { registry.get(p1.address)!!.amountA == BigInteger.valueOf(22_000_000_000L) }
         assertEquals(2, countVaultReads(p1.vaultA), "a change after the gap gives one more check")
+    }
+
+    @Test
+    fun `F-11 AC 4 a kept check of a stream change is made at 60 s and the next price round indexes the pool`() {
+        val usdc = mint(6)
+        putMint(BalanceReader.WRAPPED_SOL, 9)
+        // Below the limit: 5,000 USD of USDC.
+        val p = ammPool(usdc, BalanceReader.WRAPPED_SOL, 5_000_000_000L, 50_000_000_000L)
+
+        val reader = newReader(listOf(usdc, usdtMint))
+        reader.runFirstPass()
+        assertFalse(registry.get(p.address)!!.indexed)
+        recording.multipleAccounts.clear()
+
+        // A check at t = 0 s sets the pool's last check.
+        putVault(p.vaultA, usdc, ammAuthority, 4_000_000_000L)
+        reader.onPoolChanged(p.address, streamAccountOf(p.address))
+        assertEquals(1, reader.sendChecks(), "the first check is due")
+        waitFor("the check at t = 0 s is applied") {
+            registry.get(p.address)!!.amountA == BigInteger.valueOf(4_000_000_000L)
+        }
+        assertEquals(now, clock.instant())
+        recording.multipleAccounts.clear()
+
+        startStream(reader)
+        server.setSlotTicks(20)
+        waitFor("the stream is live") { stream!!.status(Instant.now()).isNotEmpty() }
+
+        // At t = 30 s the vault is raised above the limit and the pool account changes on the stream.
+        clock.advance(Duration.ofSeconds(30))
+        putVault(p.vaultA, usdc, ammAuthority, 50_000_000_000L)
+        server.slot = 500
+        server.putAccount(ammAccount(p.address, usdc, BalanceReader.WRAPPED_SOL, p.vaultA, p.vaultB))
+        waitFor("the stream change is due") { reader.isCheckDue(p.address) }
+
+        // No read goes out before t = 60 s.
+        while (clock.instant().isBefore(now.plusSeconds(55))) {
+            clock.advance(Duration.ofSeconds(5))
+            assertEquals(0, reader.sendChecks(), "no check before the 60 s end")
+        }
+        clock.advance(Duration.ofSeconds(5))
+        assertEquals(now.plusSeconds(60), clock.instant())
+        assertEquals(0, recording.multipleAccounts.size, "no check read went out before the 60 s end")
+
+        // The kept check goes out at t = 60 s, and the next price round indexes the pool.
+        assertEquals(1, reader.sendChecks(), "the kept check is sent at t = 60 s")
+        waitFor("the kept check is made") { registry.get(p.address)!!.amountA == BigInteger.valueOf(50_000_000_000L) }
+        waitFor("exactly one check after the 60 s end") { countVaultReads(p.vaultA) == 1 }
+        runner.runOnce()
+        assertTrue(registry.get(p.address)!!.indexed, "the next price round adds the pool")
+    }
+
+    @Test
+    fun `7_5 changes at 10 s and 30 s give no read before 60 s and exactly one in 60 to 65 s`() {
+        val usdc = mint(6)
+        putMint(BalanceReader.WRAPPED_SOL, 9)
+        val p = ammPool(usdc, BalanceReader.WRAPPED_SOL, 5_000_000_000L, 50_000_000_000L)
+
+        val reader = newReader(listOf(usdc, usdtMint))
+        reader.runFirstPass()
+        // A check at t = 0 s. Its sentinel amount proves that the read of this check is done before the vault changes.
+        putVault(p.vaultA, usdc, ammAuthority, 4_000_000_000L)
+        reader.onPoolChanged(p.address, streamAccountOf(p.address))
+        assertEquals(1, reader.sendChecks(), "the first check is due")
+        waitFor("the check at t = 0 s is applied") {
+            registry.get(p.address)!!.amountA == BigInteger.valueOf(4_000_000_000L)
+        }
+        recording.multipleAccounts.clear()
+
+        clock.advance(Duration.ofSeconds(10))
+        putVault(p.vaultA, usdc, ammAuthority, 2_000_000_000L)
+        reader.onPoolChanged(p.address, streamAccountOf(p.address))
+        assertEquals(0, reader.sendChecks(), "no read at t = 10 s")
+
+        clock.advance(Duration.ofSeconds(20))
+        putVault(p.vaultA, usdc, ammAuthority, 3_000_000_000L)
+        reader.onPoolChanged(p.address, streamAccountOf(p.address))
+        assertEquals(0, reader.sendChecks(), "no read at t = 30 s")
+
+        clock.advance(Duration.ofSeconds(25))
+        assertEquals(0, reader.sendChecks(), "no read at t = 55 s")
+        assertEquals(0, recording.multipleAccounts.size, "no call went out before the 60 s end")
+
+        clock.advance(Duration.ofSeconds(5))
+        assertEquals(1, reader.sendChecks(), "the kept check is sent at t = 60 s")
+        waitFor("the kept check is made at t = 60 s") {
+            registry.get(p.address)!!.amountA == BigInteger.valueOf(3_000_000_000L)
+        }
+        waitFor("exactly one read between t = 60 s and t = 65 s") { countVaultReads(p.vaultA) == 1 }
+
+        clock.advance(Duration.ofSeconds(5))
+        assertEquals(0, reader.sendChecks(), "no read at t = 65 s without a new change")
+
+        // No new change: no new read, however long the reader runs.
+        clock.advance(Duration.ofMinutes(5))
+        assertEquals(0, reader.sendChecks(), "no read follows without a new change")
+        assertEquals(1, countVaultReads(p.vaultA))
+    }
+
+    @Test
+    fun `7_5 the first change after a quiet time gives its read within 5 s`() {
+        val usdc = mint(6)
+        putMint(BalanceReader.WRAPPED_SOL, 9)
+        val p = ammPool(usdc, BalanceReader.WRAPPED_SOL, 20_000_000_000L, 200_000_000_000L)
+
+        val reader = newReader(listOf(usdc, usdtMint))
+        reader.runFirstPass()
+        recording.multipleAccounts.clear()
+
+        putVault(p.vaultA, usdc, ammAuthority, 21_000_000_000L)
+        reader.onPoolChanged(p.address, streamAccountOf(p.address))
+        assertEquals(0, countVaultReads(p.vaultA), "nothing goes out between the 5 s sends")
+
+        clock.advance(Duration.ofSeconds(5))
+        reader.sendChecks()
+        waitFor("the check within 5 s") { registry.get(p.address)!!.amountA == BigInteger.valueOf(21_000_000_000L) }
+        assertEquals(1, countVaultReads(p.vaultA))
+    }
+
+    @Test
+    fun `7_5 changes of 30 pools within 5 s give one getMultipleAccounts call of 60 addresses`() {
+        val usdc = mint(6)
+        putMint(BalanceReader.WRAPPED_SOL, 9)
+        val pools = (1..30).map { ammPool(usdc, BalanceReader.WRAPPED_SOL, 20_000_000_000L, 200_000_000_000L) }
+
+        val reader = newReader(listOf(usdc, usdtMint))
+        reader.runFirstPass()
+        recording.multipleAccounts.clear()
+
+        for (pool in pools) reader.onPoolChanged(pool.address, streamAccountOf(pool.address))
+        clock.advance(Duration.ofSeconds(5))
+        reader.sendChecks()
+
+        val vaults = pools.flatMap { listOf(it.vaultA.toBase58(), it.vaultB.toBase58()) }.toSet()
+        waitFor("the checks went out together") {
+            recording.multipleAccounts
+                .flatten()
+                .toSet()
+                .containsAll(vaults)
+        }
+        assertEquals(1, recording.multipleAccounts.size, "one call for the 30 pools, not 30")
+        assertEquals(60, recording.multipleAccounts.single().size, "the call holds the priced vaults of all 30 pools")
     }
 
     @Test

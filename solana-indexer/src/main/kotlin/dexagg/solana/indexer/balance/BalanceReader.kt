@@ -53,8 +53,10 @@ fun interface FirstPassListener {
  *   of wrapped SOL and [anchorMints], `getMultipleAccounts` for the other DEXes' vaults of these mints, then up to
  *   three price rounds (7.4) with the reads of every newly priced token, the missing mint data, and the pool accounts
  *   of the source candidates. [FirstPassListener] is told when it ended.
- * * **Liquidity check** ([onPoolChanged], [onNewPools]): the priced vaults of the pool (priority 3), at most once per
- *   [checkInterval] per pool. A pool account from the stream also updates the spot price of a price source.
+ * * **Liquidity check** ([onPoolChanged], [onNewPools]): a due check is kept and the due checks are sent every
+ *   [CHECK_SEND_INTERVAL], together, in calls of up to 100 addresses (priority 3). A pool is checked at most once
+ *   per [checkInterval]; a check that becomes due sooner is kept and made when the interval ends. A pool account
+ *   from the stream also updates the spot price of a price source.
  * * **New price**: a token gets a price for the first time → its vaults in all registry pools (priority 3).
  * * **Sweep** ([start]): every priced vault of every pool, spread evenly over [sweepTime] (priority 5), and the
  *   token-account calls of the first pass once per sweep. The AMM v4 and CPMM vaults of wrapped SOL and the anchors
@@ -111,8 +113,17 @@ class BalanceReader(
     @Volatile
     private var scheduler: ScheduledExecutorService? = null
 
+    @Volatile
+    private var checkScheduler: ScheduledExecutorService? = null
+
     /** The pools whose last liquidity check was noted, to keep it to one per [checkInterval] (7.5). */
     private val lastChecks = ConcurrentHashMap<Pubkey, Instant>()
+
+    /**
+     * The pools whose liquidity check is due (7.5). A check that becomes due less than [checkInterval] after the
+     * pool's last check waits here, so nothing is lost; there is at most one entry per pool.
+     */
+    private val dueChecks = ConcurrentHashMap.newKeySet<Pubkey>()
 
     /** The pools whose pool account was read for a spot price, to keep that to one per [checkInterval]. */
     private val lastSourceReads = ConcurrentHashMap<Pubkey, Instant>()
@@ -198,7 +209,8 @@ class BalanceReader(
 
     /**
      * The pool account of a registry pool changed on the stream (architecture.md 7.3). If the pool is a price source,
-     * the new account gives its spot price; the pool then gets a liquidity check, at most once per [checkInterval].
+     * the new account gives its spot price. The pool's liquidity check is kept and sent with the other due checks;
+     * the pool is checked at most once per [checkInterval].
      */
     fun onPoolChanged(
         address: Pubkey,
@@ -210,7 +222,7 @@ class BalanceReader(
         checkPool(address)
     }
 
-    /** Starts the sweep on its own thread. */
+    /** Starts the sweep and the sending of due checks, each on its own thread. */
     @Synchronized
     fun start() {
         check(scheduler == null && !stopped) { "The balance reader was already started." }
@@ -218,18 +230,25 @@ class BalanceReader(
             Executors.newSingleThreadScheduledExecutor { task -> Thread(task, "balance-sweep").apply { isDaemon = true } }
         scheduler = executor
         executor.scheduleWithFixedDelay(::sweepSafely, sweepTick.toMillis(), sweepTick.toMillis(), TimeUnit.MILLISECONDS)
-        log.info("The balance reader started; a sweep takes {}.", sweepTime)
+        val checks =
+            Executors.newSingleThreadScheduledExecutor { task -> Thread(task, "balance-checks").apply { isDaemon = true } }
+        checkScheduler = checks
+        val sendMillis = CHECK_SEND_INTERVAL.toMillis()
+        checks.scheduleWithFixedDelay(::sendChecksSafely, sendMillis, sendMillis, TimeUnit.MILLISECONDS)
+        log.info("The balance reader started; a sweep takes {}, due checks go out every {}.", sweepTime, CHECK_SEND_INTERVAL)
     }
 
-    /** Ends the sweep and lets a waiting first pass return. After it, no read is added. */
+    /** Ends the sweep and the checks, and lets a waiting first pass return. After it, no read is added. */
     @Synchronized
     fun stop() {
         stopped = true
         val executor = scheduler
         scheduler = null
-        if (executor != null) {
-            executor.shutdownNow()
-            executor.awaitTermination(STOP_WAIT_SECONDS, TimeUnit.SECONDS)
+        val checks = checkScheduler
+        checkScheduler = null
+        for (service in listOfNotNull(executor, checks)) {
+            service.shutdownNow()
+            service.awaitTermination(STOP_WAIT_SECONDS, TimeUnit.SECONDS)
         }
         lock.withLock { workFinished.signalAll() }
         log.info("The balance reader stopped.")
@@ -345,21 +364,56 @@ class BalanceReader(
 
     // ---- Liquidity checks and new prices ----
 
+    /**
+     * A liquidity check of [address] is due (7.5). It is kept here, also when the pool's last check is less than
+     * [checkInterval] ago; [sendChecks] makes it when the interval ends. There is at most one entry per pool.
+     */
     private fun checkPool(address: Pubkey) {
-        val pool = registry.get(address) ?: return
-        if (!allowCheck(address)) return
-        val refs = ArrayList<VaultRef>(2)
-        addVaultsOf(pool, readableTokens(), refs)
-        if (refs.isNotEmpty()) readVaults(refs, LIQUIDITY_PRIORITY)
+        if (stopped) return
+        dueChecks.add(address)
     }
 
-    private fun allowCheck(address: Pubkey): Boolean {
+    /** True while the liquidity check of [address] waits to be sent. For tests. */
+    internal fun isCheckDue(address: Pubkey): Boolean = address in dueChecks
+
+    private fun sendChecksSafely() {
+        try {
+            sendChecks()
+        } catch (e: Exception) {
+            log.error("Sending the due liquidity checks failed: {}", e.toString())
+        }
+    }
+
+    /**
+     * Sends the due liquidity checks together (7.5): the priced vaults of every pool whose check is due and whose
+     * last check is at least [checkInterval] old, in calls of up to 100 addresses (priority 3). The priced tokens
+     * are taken now, when the checks are sent. Returns how many pools were checked.
+     */
+    internal fun sendChecks(): Int {
+        if (stopped || dueChecks.isEmpty()) return 0
         prune(lastChecks)
         val now = clock.instant()
-        val last = lastChecks.putIfAbsent(address, now)
-        if (last == null) return true
-        if (Duration.between(last, now) < checkInterval) return false
-        return lastChecks.replace(address, last, now)
+        val mints = readableTokens()
+        val refs = ArrayList<VaultRef>()
+        val checked = ArrayList<Pubkey>()
+        for (address in dueChecks) {
+            val pool = registry.get(address)
+            if (pool == null) {
+                dueChecks.remove(address)
+                continue
+            }
+            val last = lastChecks[address]
+            if (last != null && Duration.between(last, now) < checkInterval) continue
+            addVaultsOf(pool, mints, refs)
+            checked.add(address)
+        }
+        if (checked.isEmpty()) return 0
+        for (address in checked) {
+            lastChecks[address] = now
+            dueChecks.remove(address)
+        }
+        if (refs.isNotEmpty()) readVaults(refs, LIQUIDITY_PRIORITY)
+        return checked.size
     }
 
     /** Drops the entries of a rate-limit map that are older than [checkInterval]: they block nothing more. */
@@ -804,6 +858,9 @@ class BalanceReader(
 
         /** Priority 5: the sweep and the first pass (architecture.md 7.6). */
         private const val FIRST_PASS_PRIORITY = 5
+
+        /** The due liquidity checks are sent this often; fixed in code (architecture.md 7.5). */
+        private val CHECK_SEND_INTERVAL: Duration = Duration.ofSeconds(5)
 
         private const val MAX_PRICE_ROUNDS = 3
         private const val MAX_READ_ADDRESSES = SolanaRpc.MAX_MULTIPLE_ACCOUNTS

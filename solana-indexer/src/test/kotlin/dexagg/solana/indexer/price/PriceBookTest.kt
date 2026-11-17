@@ -15,6 +15,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -155,6 +156,29 @@ class PriceBookTest {
         val result = book(extra = mapOf(x to 6, y to 6)).compute()
         assertNull(result.prices[x])
         assertEquals(0, BigDecimal(5).compareTo(result.prices.getValue(y)))
+    }
+
+    @Test
+    fun `7_5 only a pool with no spot price yet is a source candidate of a price round`() {
+        val tokenWithSpot = key(120)
+        val tokenWithoutSpot = key(121)
+        // A pool with a spot price and a deep USDC vault: it prices its token at once and is no candidate.
+        val hasSpot = pool(usdc, tokenWithSpot, 5_000, 5_000, 6, 6, cpSpot(5_000, 6, 5_000, 6))
+        // A pool with no spot price yet and a USDC vault worth 5,000 USD: it is a candidate.
+        val noSpot = pool(usdc, tokenWithoutSpot, 5_000, 5_000, 6, 6)
+        val result = book(extra = mapOf(tokenWithSpot to 6, tokenWithoutSpot to 6)).compute()
+
+        assertNotNull(result.prices[tokenWithSpot], "the pool with a spot price priced its token in this round")
+        assertFalse(hasSpot in result.sourceCandidates, "a pool with a spot price is no source candidate")
+        assertTrue(noSpot in result.sourceCandidates, "a pool without a spot price is a source candidate")
+    }
+
+    @Test
+    fun `7_5 a source candidate below 1000 USD is not named`() {
+        val token = key(122)
+        val shallow = pool(usdc, token, 999, 5_000, 6, 6)
+        val result = book(extra = mapOf(token to 6)).compute()
+        assertFalse(shallow in result.sourceCandidates)
     }
 
     @Test
