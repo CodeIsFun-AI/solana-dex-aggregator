@@ -524,9 +524,11 @@ class Qa068BalanceReaderTest {
         assertEquals(2, countRequested(pool.vaultA), "a change after the gap gives one more check")
     }
 
-    // Q-068-6: technical — the sweep spreads its reads evenly and scans the token accounts once per sweep.
+    // Q-068-6: technical — the sweep scans the token accounts once per sweep and starts again after the sweep time.
+    // SOLANADEXA-103 changed the sweep to full calls of 100 addresses, so this scenario no longer checks a read per
+    // tick (the even rate and the full calls are Q-103-4 and Q-103-5).
     @Test
-    fun `Q-068-6 Technical the sweep spreads its reads over the sweep time and scans the token accounts once per sweep`() {
+    fun `Q-068-6 Technical the sweep scans the token accounts once per sweep and starts again after the sweep time`() {
         val usdc = mint(6)
         putMint(BalanceReader.WRAPPED_SOL, 9)
         ammPool(usdc, BalanceReader.WRAPPED_SOL, 20_000_000_000L, 200_000_000_000L)
@@ -538,30 +540,24 @@ class Qa068BalanceReaderTest {
                 sweepTick = Duration.ofMillis(100),
             )
         target.runFirstPass()
-
-        // Two pools with two priced vaults each, and the pool account of each price source.
-        val expected = 4 + registry.priceSourceCount
-        assertTrue(expected >= 4, "the sweep has work")
         recording.multipleAccounts.clear()
         recording.vaultScans.clear()
 
-        var sent = 0
-        var ticks = 0
-        while (sent < expected && ticks < 90) {
-            ticks++
-            clock.moveBy(Duration.ofMillis(100))
-            val added = target.sweepTick()
-            sent += added
-            val planned = Math.ceil(expected.toDouble() * ticks / 60.0).toInt()
-            assertTrue(sent <= planned, "tick $ticks burst above the even rate: sent $sent, planned $planned")
-            assertTrue(added <= 1, "tick $ticks added $added reads at once")
-        }
-        assertEquals(expected, sent, "the sweep dispatched every planned read")
-        assertTrue(ticks <= 62, "the sweep finished within its sweep time, not after $ticks ticks")
+        // The first tick of a sweep scans the token accounts: two mints times the two vault authorities.
+        clock.moveBy(Duration.ofMillis(100))
+        target.sweepTick()
         assertEquals(4, recording.vaultScans.size, "the token account scans run once per sweep")
 
-        // A full sweep time later the next sweep scans the token accounts again.
-        clock.moveBy(Duration.ofSeconds(6))
+        // The rest of the sweep time brings no new scan.
+        clock.moveBy(Duration.ofSeconds(5))
+        target.sweepTick()
+        assertEquals(4, recording.vaultScans.size, "no token account scan within the same sweep")
+
+        // After the sweep time the next sweep starts; the first tick past it marks the old sweep as done, the next
+        // tick starts the new sweep and scans the token accounts again.
+        clock.moveBy(Duration.ofSeconds(1))
+        target.sweepTick()
+        clock.moveBy(Duration.ofMillis(100))
         target.sweepTick()
         assertEquals(8, recording.vaultScans.size, "the next sweep scans the token accounts again")
     }

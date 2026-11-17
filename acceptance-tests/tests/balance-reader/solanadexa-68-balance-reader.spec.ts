@@ -17,7 +17,7 @@ const SCENARIOS: Array<[string, string]> = [
   ['Q-068-3', 'F-11 AC 7 vaults of tokens with no price are never read'],
   ['Q-068-4', 'F-11 AC 11 the balance reader calls only the RPC provider'],
   ['Q-068-5', 'Technical a pool gets at most one liquidity check per 60 s however many changes come'],
-  ['Q-068-6', 'Technical the sweep spreads its reads over the sweep time and scans the token accounts once per sweep'],
+  ['Q-068-6', 'Technical the sweep scans the token accounts once per sweep and starts again after the sweep time'],
   ['Q-068-7', 'Technical the balance reader writes no IndexStore data and flush saves the amounts and mint data'],
   ['Q-068-8', 'Technical the first pass and the sweep take their mints from the anchor list they are given'],
   ['Q-068-9', '7_5 a token that gets a price for the first time has its vaults read in all pools'],

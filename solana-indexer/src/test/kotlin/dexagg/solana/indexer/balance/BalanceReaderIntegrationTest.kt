@@ -26,6 +26,7 @@ import dexagg.solana.rpc.StreamEvent
 import dexagg.solana.rpc.StreamPool
 import dexagg.solana.rpc.StreamProvider
 import dexagg.testsupport.fakerpc.FakeAccount
+import dexagg.testsupport.fakerpc.FakeRpcMode
 import dexagg.testsupport.fakerpc.FakeRpcServer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -69,6 +70,7 @@ private class RecordingRpc(
     private val inner: SolanaRpc,
 ) : SolanaRpc by inner {
     val multipleAccounts = CopyOnWriteArrayList<List<String>>()
+    val slices = CopyOnWriteArrayList<DataSlice?>()
     val vaultScans = CopyOnWriteArrayList<Pair<String, String>>()
 
     override fun getMultipleAccounts(
@@ -76,6 +78,7 @@ private class RecordingRpc(
         dataSlice: DataSlice?,
     ): MultipleAccountsResult {
         multipleAccounts.add(addresses)
+        slices.add(dataSlice)
         return inner.getMultipleAccounts(addresses, dataSlice)
     }
 
@@ -348,6 +351,18 @@ class BalanceReaderIntegrationTest {
         return TestPool(address, mintA, mintB, vaultA, vaultB)
     }
 
+    /** Moves the clock over one whole sweep time, in [SWEEP_TICKS] steps, and steps the sweep each time. */
+    private fun runSweep(
+        reader: BalanceReader,
+        sweepTime: Duration,
+    ) {
+        val tick = sweepTime.dividedBy(SWEEP_TICKS.toLong())
+        repeat(SWEEP_TICKS) {
+            clock.advance(tick)
+            reader.sweepTick()
+        }
+    }
+
     private fun waitFor(
         what: String,
         condition: () -> Boolean,
@@ -486,7 +501,7 @@ class BalanceReaderIntegrationTest {
     }
 
     @Test
-    fun `the sweep spreads its reads over the sweep time and scans the token accounts once per sweep`() {
+    fun `the sweep spreads its calls over the sweep time and scans the token accounts once per sweep`() {
         val usdc = mint(6)
         putMint(BalanceReader.WRAPPED_SOL, 9)
         val source1 = ammPool(usdc, BalanceReader.WRAPPED_SOL, 20_000_000_000L, 200_000_000_000L)
@@ -494,27 +509,176 @@ class BalanceReaderIntegrationTest {
         val reader = newReader(listOf(usdc, usdtMint), sweepTime = Duration.ofSeconds(8), sweepTick = Duration.ofMillis(100))
         reader.runFirstPass()
         recording.vaultScans.clear()
+        recording.multipleAccounts.clear()
 
-        val perTick = mutableListOf<Int>()
+        // The AMM v4 vaults come from the token-account scans, so the sweep has one call: the two price source accounts.
         repeat(39) {
             clock.advance(Duration.ofMillis(100))
-            perTick.add(reader.sweepTick())
+            assertTrue(reader.sweepTick() <= 1, "no tick sends more than the even rate plus one")
         }
-        // Four priced vaults and two price source pool accounts over 8 s: under one read per 100 ms tick.
-        assertTrue(perTick.all { it <= 1 }, "no tick plans more than the even rate: $perTick")
-        assertEquals(2, perTick.sum(), "39 ticks carry 39 * 6 / 80 reads")
         assertEquals(6, recording.vaultScans.size, "the token-account calls of the first pass run once per sweep")
+        waitFor("the pool accounts of the price sources are read") {
+            recording.multipleAccounts.flatten().contains(source1.address.toBase58()) &&
+                recording.multipleAccounts.flatten().contains(source2.address.toBase58())
+        }
+        assertEquals(listOf(2), recording.multipleAccounts.map { it.size }, "one call holds the two price source accounts")
 
-        // The rest of the sweep reads the price source pool accounts, and the next sweep scans again.
+        // A full sweep time later the next sweep scans the token accounts again.
         repeat(50) {
             clock.advance(Duration.ofMillis(100))
             reader.sweepTick()
         }
-        waitFor("the pool account of the price source is read") {
-            recording.multipleAccounts.flatten().contains(source1.address.toBase58()) &&
-                recording.multipleAccounts.flatten().contains(source2.address.toBase58())
-        }
         assertEquals(12, recording.vaultScans.size)
+    }
+
+    @Test
+    fun `7_5 the sweep reads each vault once and leaves the AMM and CPMM anchor vaults to the token-account calls`() {
+        val usdc = mint(6)
+        putMint(BalanceReader.WRAPPED_SOL, 9)
+        val tokenX = mint(6)
+        // Two concentrated pools price wrapped SOL and tokenX.
+        val clmmAnchor = clmmPool(usdc, BalanceReader.WRAPPED_SOL, 30_000_000_000L, 30_000_000_000L)
+        clmmPool(usdc, tokenX, 30_000_000_000L, 1_000_000L)
+        val ammAnchor = ammPool(usdc, BalanceReader.WRAPPED_SOL, 20_000_000_000L, 200_000_000_000L)
+        val cpmmAnchor = cpmmPool(usdc, BalanceReader.WRAPPED_SOL, 20_000_000_000L, 200_000_000_000L)
+        val ammX = ammPool(tokenX, BalanceReader.WRAPPED_SOL, 5_000_000_000L, 3_000_000_000L)
+
+        val reader = newReader(listOf(usdc, usdtMint), sweepTime = Duration.ofHours(1))
+        reader.runFirstPass()
+        assertNotNull(registry.get(ammX.address)!!.amountA, "tokenX has a price in the first pass")
+        recording.multipleAccounts.clear()
+        recording.vaultScans.clear()
+
+        clock.advance(Duration.ofHours(1))
+        runSweep(reader, Duration.ofHours(1))
+
+        waitFor("the sweep's getMultipleAccounts calls went out") {
+            recording.multipleAccounts.flatten().contains(clmmAnchor.vaultA.toBase58())
+        }
+        val readBySweep = recording.multipleAccounts.flatten().toSet()
+        for (vault in listOf(ammAnchor.vaultA, ammAnchor.vaultB, cpmmAnchor.vaultA, cpmmAnchor.vaultB)) {
+            assertFalse(readBySweep.contains(vault.toBase58()), "an AMM or CPMM anchor vault is not read with gMA in the sweep")
+        }
+        assertTrue(readBySweep.contains(clmmAnchor.vaultA.toBase58()), "a CLMM vault of wrapped SOL is read with gMA")
+        assertTrue(readBySweep.contains(clmmAnchor.vaultB.toBase58()), "a CLMM vault of the anchor is read with gMA")
+        assertTrue(readBySweep.contains(ammX.vaultA.toBase58()), "an AMM v4 vault of another priced token is read with gMA")
+        assertFalse(readBySweep.contains(ammX.vaultB.toBase58()), "the AMM v4 vault of wrapped SOL is not read with gMA")
+
+        // Each left-out vault is read once by the sweep's token-account calls, with the sweep's read time.
+        assertEquals(6, recording.vaultScans.size, "one token-account call per authority and mint")
+        waitFor("the token-account calls applied their amounts") {
+            registry.get(ammAnchor.address)!!.amountsReadAt?.isAfter(now) == true &&
+                registry.get(cpmmAnchor.address)!!.amountsReadAt?.isAfter(now) == true
+        }
+        assertEquals(BigInteger.valueOf(200_000_000_000L), registry.get(ammAnchor.address)!!.amountB)
+        assertEquals(BigInteger.valueOf(200_000_000_000L), registry.get(cpmmAnchor.address)!!.amountB)
+    }
+
+    @Test
+    fun `7_6 the sweep sends full calls of 100 addresses at the even rate`() {
+        val usdc = mint(6)
+        putMint(BalanceReader.WRAPPED_SOL, 9)
+        val tokenX = mint(6)
+        repeat(110) { clmmPool(usdc, tokenX, 30_000_000_000L, 1_000_000L) }
+
+        val sweepTime = Duration.ofSeconds(1)
+        val tick = Duration.ofMillis(20)
+        val reader = newReader(listOf(usdc, usdtMint), sweepTime = sweepTime, sweepTick = tick)
+        reader.runFirstPass()
+        assertEquals(110, registry.priceSourceCount, "every concentrated pool is a price source")
+        recording.multipleAccounts.clear()
+        recording.slices.clear()
+
+        // 220 vault reads and 110 pool accounts: 3 vault calls and 2 pool-account calls.
+        val plannedCalls = 5
+        var sent = 0
+        repeat(50) { index ->
+            clock.advance(tick)
+            sent += reader.sweepTick()
+            val even = plannedCalls.toDouble() * (index * tick.toMillis()).toDouble() / sweepTime.toMillis().toDouble()
+            val allowed = kotlin.math.floor(even).toInt() + 1
+            assertTrue(sent <= allowed, "tick $index sent $sent calls, more than one above the even rate ($allowed)")
+        }
+        assertEquals(plannedCalls, sent, "the sweep sent every planned call")
+        waitFor("the sweep's calls went out") { recording.multipleAccounts.size >= plannedCalls }
+
+        val calls = recording.multipleAccounts.zip(recording.slices)
+        val vaultCalls = calls.filter { it.second == DataSlice(64, 8) }.map { it.first.size }
+        val accountCalls = calls.filter { it.second == null }.map { it.first.size }
+        assertEquals(listOf(100, 100, 20), vaultCalls, "only the last vault call of the sweep holds fewer")
+        assertEquals(listOf(100, 10), accountCalls, "only the last pool-account call of the sweep holds fewer")
+    }
+
+    @Test
+    fun `7_5 a failed token-account call is tried again after one minute of the clock`() {
+        val usdc = mint(6)
+        putMint(BalanceReader.WRAPPED_SOL, 9)
+        ammPool(usdc, BalanceReader.WRAPPED_SOL, 20_000_000_000L, 200_000_000_000L)
+        server.mode = FakeRpcMode.DOWN
+
+        val reader = newReader(listOf(usdc, usdtMint))
+        val firstPass = Thread { reader.runFirstPass() }
+        firstPass.start()
+        waitFor("the first token-account call was tried") { server.requestCount("getTokenAccountsByOwner") >= 1 }
+        server.mode = FakeRpcMode.UP
+        val attempts = server.requestCount("getTokenAccountsByOwner")
+
+        // The retry comes from the moved clock, not from real time: it waits while the clock stands still.
+        Thread.sleep(300)
+        assertEquals(attempts, server.requestCount("getTokenAccountsByOwner"), "no retry before the clock moved")
+        assertFalse(reader.isFirstPassEnded, "the first pass waits for its call")
+
+        clock.advance(Duration.ofSeconds(59))
+        Thread.sleep(300)
+        assertEquals(attempts, server.requestCount("getTokenAccountsByOwner"), "no retry before one minute passed")
+
+        clock.advance(Duration.ofSeconds(1))
+        firstPass.join(15_000)
+        assertFalse(firstPass.isAlive, "the first pass ends once its call worked")
+        assertTrue(reader.isFirstPassEnded)
+        assertTrue(server.requestCount("getTokenAccountsByOwner") > attempts, "the failed call was tried again")
+    }
+
+    @Test
+    fun `7_5 stop during the retry wait lets the first pass return`() {
+        val usdc = mint(6)
+        putMint(BalanceReader.WRAPPED_SOL, 9)
+        ammPool(usdc, BalanceReader.WRAPPED_SOL, 20_000_000_000L, 200_000_000_000L)
+        server.mode = FakeRpcMode.DOWN
+
+        val reader = newReader(listOf(usdc, usdtMint))
+        val firstPass = Thread { reader.runFirstPass() }
+        firstPass.start()
+        waitFor("the first token-account call was tried") { server.requestCount("getTokenAccountsByOwner") >= 1 }
+
+        reader.stop()
+        firstPass.join(5_000)
+        assertFalse(firstPass.isAlive, "stop ends the wait of the first pass")
+        assertFalse(reader.isFirstPassEnded, "a stopped first pass does not count as ended")
+    }
+
+    @Test
+    fun `7_5 stop during the sweep's scan retry sends no getMultipleAccounts call`() {
+        val usdc = mint(6)
+        putMint(BalanceReader.WRAPPED_SOL, 9)
+        ammPool(usdc, BalanceReader.WRAPPED_SOL, 20_000_000_000L, 200_000_000_000L)
+        // A CLMM vault of wrapped SOL: the sweep reads it with gMA, so the tick has a call to send after its scans.
+        clmmPool(usdc, BalanceReader.WRAPPED_SOL, 30_000_000_000L, 30_000_000_000L)
+        server.mode = FakeRpcMode.DOWN
+
+        val reader = newReader(listOf(usdc, usdtMint))
+        recording.multipleAccounts.clear()
+        var result: Int? = null
+        val sweep = Thread { result = reader.sweepTick() }
+        sweep.start()
+        waitFor("the sweep's token-account call was tried") { server.requestCount("getTokenAccountsByOwner") >= 1 }
+        val before = recording.multipleAccounts.size
+
+        reader.stop()
+        sweep.join(5_000)
+        assertFalse(sweep.isAlive, "stop ends the sweep's retry wait")
+        assertEquals(0, result, "a sweep tick stopped during its scans returns 0")
+        assertEquals(before, recording.multipleAccounts.size, "no getMultipleAccounts call goes out after stop")
     }
 
     @Test
@@ -597,6 +761,7 @@ class BalanceReaderIntegrationTest {
     }
 
     private companion object {
+        const val SWEEP_TICKS = 50
         val CPMM_TAG: ByteArray =
             byteArrayOf(0xf7.toByte(), 0xed.toByte(), 0xe3.toByte(), 0xf5.toByte(), 0xd7.toByte(), 0xc3.toByte(), 0xde.toByte(), 0x46)
         const val CLMM_MINT_0 = 73
