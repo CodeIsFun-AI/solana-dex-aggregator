@@ -60,6 +60,12 @@ internal class UnsavedNewBatch(
     val pools: List<RegistryPool>,
 )
 
+/** A range of records of the registry, for a scan that needs the pools one page at a time. */
+internal class PoolPage(
+    val nextId: Int,
+    val pools: List<RegistryPool>,
+)
+
 /** Mints and pool addresses of the numbers in a compact scan. */
 internal interface TokenView {
     val tokenCount: Int
@@ -107,6 +113,9 @@ class PoolRegistry {
 
     /** The number of different mints in the token table. */
     val tokenCount: Int get() = lock.read { tokenKeys.count }
+
+    /** The number of pools with a spot price: the price sources (architecture.md 7.4, 7.5). */
+    val priceSourceCount: Int get() = lock.read { spotPrices.size }
 
     /**
      * Adds the pool, if its address is new, and returns true. A known address changes nothing (the keys of a pool
@@ -302,6 +311,65 @@ class PoolRegistry {
                 id++
             }
             UnsavedNewBatch(id, pools)
+        }
+
+    /**
+     * Gives up to [limit] live pools, starting at record [fromId], that have one of [mints] as mint A or mint B.
+     * Records below [fromId] are not examined, so a scan never builds a list of the whole registry. [PoolPage.nextId]
+     * is the record number after the last one examined; it does not move past the end of the registry.
+     */
+    internal fun nextPoolsWithAnyToken(
+        fromId: Int,
+        limit: Int,
+        mints: Set<Pubkey>,
+    ): PoolPage =
+        lock.read {
+            if (mints.isEmpty() || limit <= 0) return@read PoolPage(fromId, emptyList())
+            val tokens = HashSet<Int>()
+            for (mint in mints) {
+                val token = findToken(RecordStore.Key.of(mint.toBytes()))
+                if (token >= 0) tokens.add(token)
+            }
+            if (tokens.isEmpty()) return@read PoolPage(records.count, emptyList())
+            val pools = ArrayList<RegistryPool>(minOf(limit, INITIAL_PAGE_SIZE))
+            var id = fromId
+            while (id < records.count && pools.size < limit) {
+                if (hasFlag(id, FLAG_LIVE) && (records.getInt(id, MINT_A) in tokens || records.getInt(id, MINT_B) in tokens)) {
+                    pools.add(read(id))
+                }
+                id++
+            }
+            PoolPage(id, pools)
+        }
+
+    /**
+     * Sets the last read amount of one vault of a pool and the read time; the other vault keeps its amount. Returns
+     * true when the pool is in the registry and its amount changed (also from no amount to an amount).
+     */
+    fun updateVaultAmount(
+        address: Pubkey,
+        sideA: Boolean,
+        amount: BigInteger?,
+        readAt: Instant?,
+    ): Boolean =
+        lock.write {
+            val id = find(RecordStore.Key.of(address.toBytes()))
+            if (id < 0) return@write false
+            val old =
+                if (sideA) {
+                    if (hasFlag(id, FLAG_AMOUNT_A)) fromUnsignedLong(records.getLong(id, AMOUNT_A)) else null
+                } else {
+                    if (hasFlag(id, FLAG_AMOUNT_B)) fromUnsignedLong(records.getLong(id, AMOUNT_B)) else null
+                }
+            if (sideA) {
+                setFlag(id, FLAG_AMOUNT_A, amount != null)
+                records.putLong(id, AMOUNT_A, amount?.let(::toUnsignedLong) ?: 0)
+            } else {
+                setFlag(id, FLAG_AMOUNT_B, amount != null)
+                records.putLong(id, AMOUNT_B, amount?.let(::toUnsignedLong) ?: 0)
+            }
+            writeReadAt(id, readAt)
+            old != amount
         }
 
     /** Sets the last read amounts and the read time of a pool. Returns false when the pool is not in the registry. */
@@ -574,9 +642,16 @@ class PoolRegistry {
     ) {
         setFlag(id, FLAG_AMOUNT_A, amountA != null)
         setFlag(id, FLAG_AMOUNT_B, amountB != null)
-        setFlag(id, FLAG_READ_AT, readAt != null)
         records.putLong(id, AMOUNT_A, amountA?.let(::toUnsignedLong) ?: 0)
         records.putLong(id, AMOUNT_B, amountB?.let(::toUnsignedLong) ?: 0)
+        writeReadAt(id, readAt)
+    }
+
+    private fun writeReadAt(
+        id: Int,
+        readAt: Instant?,
+    ) {
+        setFlag(id, FLAG_READ_AT, readAt != null)
         records.putLong(id, READ_AT, readAt?.let { it.epochSecond * MICROS + it.nano / NANOS_PER_MICRO } ?: 0)
     }
 
@@ -643,6 +718,7 @@ class PoolRegistry {
         const val MAX_DEXES = 127
         const val INITIAL_TABLE_SIZE = 1024
         const val INITIAL_TOKEN_HEADS = 256
+        const val INITIAL_PAGE_SIZE = 1024
         const val MICROS = 1_000_000L
         const val NANOS_PER_MICRO = 1_000L
         val TWO_POW_64: BigInteger = BigInteger.ONE.shiftLeft(64)

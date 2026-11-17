@@ -37,6 +37,27 @@ data class PriceRunResult(
 )
 
 /**
+ * What a finished price round tells the other parts of the indexer (architecture.md 7.5). It holds no price value: it
+ * names the tokens that have a price, the tokens that got one for the first time, the pools a source could come from,
+ * and the tokens whose decimals are still missing. Internal: prices stay inside the indexer (FX-5).
+ */
+internal class PriceRoundSummary(
+    /** Every token with a price now, the anchor mints included. */
+    val pricedTokens: Set<Pubkey>,
+    /** Tokens that have a price now and had none after the round before; the balance reader reads their vaults. */
+    val newlyPriced: List<Pubkey>,
+    /** Pools whose pool account is read for the spot price (architecture.md 7.5). */
+    val sourceCandidates: List<Pubkey>,
+    /** Tokens whose mint data a price needed and did not have. */
+    val missingDecimals: Set<Pubkey>,
+)
+
+/** Told when a price round ended (architecture.md 7.5). Internal: prices stay inside the indexer. */
+internal fun interface PriceRoundListener {
+    fun onRound(summary: PriceRoundSummary)
+}
+
+/**
  * Computes prices, liquidity, and the indexed set every [priceInterval] (architecture.md 7.4), from the registry
  * only, with no RPC call. A run sets the indexed flag of the pools that join or leave, in the registry, and notes the
  * change to the [saver] (architecture.md 7.10, ADR-019); it writes nothing to the saved data itself. It tells
@@ -60,6 +81,15 @@ class PriceRunner(
     private var executor: ScheduledExecutorService? = null
     private var lastCount = -1
 
+    /** The tokens with a price after the last run, the anchor mints at start. */
+    @Volatile
+    private var pricedTokens: Set<Pubkey> = anchorMints.toSet()
+
+    /** The tokens with a price after the run before the last one, to find the newly priced ones. */
+    private var pricedBefore: Set<Pubkey> = pricedTokens
+
+    private var roundListener: PriceRoundListener? = null
+
     /** The time the last run ended, by the clock, or `null` before the first run. */
     @Volatile
     var lastRunAt: Instant? = null
@@ -80,9 +110,21 @@ class PriceRunner(
             saver.noteIndexedFlags(result.left)
             logCount(result.indexedCount)
             if (result.joined.isNotEmpty() || result.left.isNotEmpty()) notifyListener(result.joined, result.left)
+            val newly = result.pricedTokens - pricedBefore
+            pricedBefore = result.pricedTokens
+            pricedTokens = result.pricedTokens
             lastRunAt = clock.instant()
+            notifyRoundListener(PriceRoundSummary(result.pricedTokens, newly.toList(), result.sourceCandidates, result.missingDecimals))
             PriceRunResult(result.joined, result.left, result.indexedCount, result.missingDecimals)
         }
+
+    /** Told about every finished price round; the balance reader reads the vaults and mints a price needs (7.5). */
+    internal fun setRoundListener(listener: PriceRoundListener) {
+        roundListener = listener
+    }
+
+    /** The tokens with a price after the last run, the anchor mints at start. */
+    internal fun pricedTokens(): Set<Pubkey> = pricedTokens
 
     /** Starts the runs on their own thread. */
     @Synchronized
@@ -116,6 +158,15 @@ class PriceRunner(
         lastCount = count
         if (before < 0 || count == before) return
         if (abs(count - before) * PERCENT > before) log.info("The number of indexed pools changed from {} to {}.", before, count)
+    }
+
+    private fun notifyRoundListener(summary: PriceRoundSummary) {
+        val listener = roundListener ?: return
+        try {
+            listener.onRound(summary)
+        } catch (e: Exception) {
+            log.error("The check of a price round failed: {}", e.toString())
+        }
     }
 
     private fun notifyListener(
