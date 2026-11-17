@@ -46,9 +46,6 @@ internal class StreamClient private constructor(
     /** The next message, waiting at most the time limit for it. */
     fun next(): JsonNode = messages.poll(TIMEOUT_SECONDS, TimeUnit.SECONDS) ?: fail("No message came within $TIMEOUT_SECONDS seconds")
 
-    /** The next message, waiting at most [timeoutMillis] for it; `null` when none came. */
-    fun nextWithin(timeoutMillis: Long): JsonNode? = messages.poll(timeoutMillis, TimeUnit.MILLISECONDS)
-
     /** Sends a request and returns its answer, which is the next message. */
     fun call(
         method: String,
