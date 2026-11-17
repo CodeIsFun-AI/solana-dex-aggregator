@@ -33,6 +33,7 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import kotlin.math.floor
 
 /** Told when the balance first pass ended (architecture.md 7.5). */
 fun interface FirstPassListener {
@@ -56,7 +57,9 @@ fun interface FirstPassListener {
  *   [checkInterval] per pool. A pool account from the stream also updates the spot price of a price source.
  * * **New price**: a token gets a price for the first time → its vaults in all registry pools (priority 3).
  * * **Sweep** ([start]): every priced vault of every pool, spread evenly over [sweepTime] (priority 5), and the
- *   token-account calls of the first pass once per sweep.
+ *   token-account calls of the first pass once per sweep. The AMM v4 and CPMM vaults of wrapped SOL and the anchors
+ *   are read only by those token-account calls (7.5, ADR-011). Every sweep call holds 100 addresses, except the last
+ *   call of each kind in the sweep.
  *
  * Only vaults whose mint has a price, or is wrapped SOL, are read (7.5, ADR-011). Mint data (decimals and token
  * program) is read once per token when a price first needs it and is put into [tokenData]. Changed amounts and the
@@ -84,7 +87,11 @@ class BalanceReader(
     private val adaptersByName: Map<String, DexAdapter> = adapters.associateBy { it.dexName }
     private val scannedDexes: List<String> =
         VAULT_AUTHORITIES.keys.filter { adaptersByName.containsKey(it) }
+    private val scannedDexSet: Set<String> = scannedDexes.toSet()
     private val anchorSet: Set<Pubkey> = anchorMints.toSet()
+
+    /** Wrapped SOL and the anchors: their AMM v4 and CPMM vaults come from the token-account calls (7.5). */
+    private val readMintSet: Set<Pubkey> = (listOf(WRAPPED_SOL) + anchorMints).toSet()
 
     private val lock = ReentrantLock()
     private val workFinished = lock.newCondition()
@@ -119,13 +126,19 @@ class BalanceReader(
     // Sweep state, guarded by [sweepLock].
     private var sweepStartedAt: Instant? = null
     private var sweepCursor = 0
-    private var sweepTotal = 0
-    private var sweepDispatched = 0
+    private var sweepPlannedCalls = 0
+    private var sweepCallsSent = 0
     private var sweepAtEnd = false
+    private var sweepDone = false
     private var sweepScansDone = false
-    private var sweepPacer: SweepPacer? = null
     private var sweepMints: Set<Pubkey> = emptySet()
     private val sweepBuffer = ArrayDeque<PoolRead>()
+
+    /** The addresses of the next vault call of the sweep, filled to [MAX_READ_ADDRESSES] before it is sent. */
+    private val sweepVaultCall = ArrayList<VaultRef>()
+
+    /** The addresses of the next pool-account call of the sweep, filled to [MAX_READ_ADDRESSES] before it is sent. */
+    private val sweepAccountCall = ArrayList<Pubkey>()
 
     init {
         require(!sweepTime.isNegative && !sweepTime.isZero) { "The sweep time must be above 0." }
@@ -245,6 +258,10 @@ class BalanceReader(
         }
     }
 
+    /**
+     * One vault scan. A call that fails is tried again [SCAN_RETRY_GAP] later, by the [clock], until it works or the
+     * reader stops (7.5 "Token-account calls").
+     */
     private fun scanVaults(
         dex: String,
         authority: Pubkey,
@@ -268,17 +285,36 @@ class BalanceReader(
                     read.clear()
                 }
             }
-        try {
-            rpc.getTokenAccountsByOwner(authority.toBase58(), mint.toBase58(), AMOUNT_SLICE, consumer)
-        } catch (e: InterruptedException) {
-            Thread.currentThread().interrupt()
-            return
-        } catch (e: Exception) {
-            log.warn("The vault scan of {} for mint {} failed: {}", dex, mint, e.toString())
+        while (!stopped) {
+            // A failed call gives no usable accounts: throw away what this try got (architecture.md 4.1).
+            read.clear()
+            try {
+                rpc.getTokenAccountsByOwner(authority.toBase58(), mint.toBase58(), AMOUNT_SLICE, consumer)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return
+            } catch (e: Exception) {
+                log.warn("The vault scan of {} for mint {} failed: {}", dex, mint, e.toString())
+                awaitScanRetry()
+                continue
+            }
+            if (stopped) return
+            applyAmounts(read.values.toList(), clock.instant())
             return
         }
-        val readAt = clock.instant()
-        applyAmounts(read.values.toList(), readAt)
+    }
+
+    /** Waits until the [clock] has moved [SCAN_RETRY_GAP] past now, or the reader stops. */
+    private fun awaitScanRetry() {
+        val until = clock.instant().plus(SCAN_RETRY_GAP)
+        while (!stopped && clock.instant() < until) {
+            try {
+                lock.withLock { workFinished.await(AWAIT_POLL_MILLIS, TimeUnit.MILLISECONDS) }
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return
+            }
+        }
     }
 
     /** The known vaults of the AMM v4 and CPMM pools of [mint], by their base58 address. */
@@ -547,57 +583,101 @@ class BalanceReader(
         }
     }
 
-    /** One step of the sweep: it adds at most the calls planned for one [sweepTick]. Returns how many reads it added. */
+    /**
+     * One step of the sweep: it sends the calls the even rate allows by now, at most one above it. Returns how many
+     * calls it sent.
+     */
     internal fun sweepTick(): Int {
         synchronized(sweepLock) {
             if (stopped) return 0
             val now = clock.instant()
             val started = sweepStartedAt
             val elapsed = if (started == null) null else Duration.between(started, now)
-            if (started == null ||
-                (elapsed!! > sweepTime && (sweepBuffer.isEmpty() || sweepDispatched >= sweepTotal))
-            ) {
-                startSweep(now)
-            }
+            if (started == null || (elapsed!! > sweepTime && sweepDone)) startSweep(now)
             if (!sweepScansDone) {
                 sweepScansDone = true
                 runAnchorScans()
             }
-            val pacer = sweepPacer ?: return 0
-            var budget = pacer.take(sweepTotal - sweepDispatched)
-            if (budget <= 0) return 0
-            val step = ArrayList<PoolRead>()
-            while (budget > 0) {
-                if (sweepBuffer.isEmpty()) {
-                    if (sweepAtEnd) break
-                    fillSweepBuffer()
-                    if (sweepBuffer.isEmpty() && sweepAtEnd) break
+            if (sweepDone) return 0
+            val elapsedNow = Duration.between(checkNotNull(sweepStartedAt), now)
+            var budget = allowedCalls(elapsedNow) - sweepCallsSent
+            var sent = 0
+            while (budget > 0 && !sweepDone) {
+                while (sweepBuffer.isEmpty() && !sweepAtEnd) fillSweepBuffer()
+                val item = sweepBuffer.removeFirstOrNull()
+                if (item == null) {
+                    // No item is left: the calls of the buffers are the last ones of their kind in this sweep.
+                    if (sweepVaultCall.isNotEmpty()) {
+                        sendVaultCall()
+                        budget--
+                        sent++
+                        continue
+                    }
+                    if (sweepAccountCall.isNotEmpty()) {
+                        sendAccountCall()
+                        budget--
+                        sent++
+                        continue
+                    }
+                    sweepDone = true
+                    break
                 }
-                sweepBuffer.removeFirstOrNull()?.let {
-                    step.add(it)
-                    budget--
+                when (item) {
+                    is PoolRead.Vault -> {
+                        sweepVaultCall.add(item.ref)
+                        if (sweepVaultCall.size >= MAX_READ_ADDRESSES) {
+                            sendVaultCall()
+                            budget--
+                            sent++
+                        }
+                    }
+
+                    is PoolRead.Account -> {
+                        sweepAccountCall.add(item.pool)
+                        if (sweepAccountCall.size >= MAX_READ_ADDRESSES) {
+                            sendAccountCall()
+                            budget--
+                            sent++
+                        }
+                    }
                 }
             }
-            dispatchSweep(step)
-            sweepDispatched += step.size
-            return step.size
+            sweepCallsSent += sent
+            return sent
         }
+    }
+
+    /** How many calls the even rate allows by [elapsed] into the sweep, plus the one call the rule permits. */
+    private fun allowedCalls(elapsed: Duration): Int {
+        if (sweepPlannedCalls <= 0) return 1
+        val even = sweepPlannedCalls.toDouble() * elapsed.toNanos().toDouble() / sweepTime.toNanos().toDouble()
+        return floor(even).toInt() + 1
     }
 
     private fun startSweep(now: Instant) {
         sweepStartedAt = now
         sweepCursor = 0
         sweepAtEnd = false
+        sweepDone = false
         sweepScansDone = false
-        sweepDispatched = 0
+        sweepCallsSent = 0
         sweepBuffer.clear()
+        sweepVaultCall.clear()
+        sweepAccountCall.clear()
         sweepMints = readableTokens()
-        var total = 0
-        for (mint in sweepMints) total += registry.countOfMint(mint)
-        total += registry.priceSourceCount
-        sweepTotal = total
-        sweepPacer = SweepPacer(total, sweepTime, sweepTick)
+        sweepPlannedCalls = plannedSweepCalls()
     }
+
+    /** The number of calls the sweep will send, on the reads it really makes (7.5 "Full calls"). */
+    private fun plannedSweepCalls(): Int {
+        var vaultReads = 0
+        for (mint in sweepMints) vaultReads += registry.countOfMint(mint)
+        // The AMM v4 and CPMM vaults of wrapped SOL and the anchors come from the token-account calls (7.5).
+        for (mint in readMintSet) vaultReads -= registry.countOfMintInDexes(mint, scannedDexSet)
+        return callsFor(vaultReads) + callsFor(registry.priceSourceCount)
+    }
+
+    private fun callsFor(addresses: Int): Int = if (addresses <= 0) 0 else (addresses + MAX_READ_ADDRESSES - 1) / MAX_READ_ADDRESSES
 
     private fun fillSweepBuffer() {
         val before = sweepCursor
@@ -608,23 +688,36 @@ class BalanceReader(
             return
         }
         for (pool in page.pools) {
-            val refs = ArrayList<VaultRef>(2)
-            addVaultsOf(pool, sweepMints, refs)
-            refs.forEach { sweepBuffer.addLast(PoolRead.Vault(it)) }
+            addSweepVaultsOf(pool)
             if (pool.spotPrice != null) sweepBuffer.addLast(PoolRead.Account(pool.address))
         }
     }
 
-    private fun dispatchSweep(items: List<PoolRead>) {
-        val vaults = ArrayList<VaultRef>()
-        val pools = ArrayList<Pubkey>()
-        for (item in items) {
-            when (item) {
-                is PoolRead.Vault -> vaults.add(item.ref)
-                is PoolRead.Account -> pools.add(item.pool)
-            }
+    /**
+     * Adds the vaults of [pool] that the sweep reads with `getMultipleAccounts` (7.5). The AMM v4 and CPMM vaults of
+     * wrapped SOL and the anchors are left out: the sweep's token-account calls read them once per sweep.
+     */
+    private fun addSweepVaultsOf(pool: RegistryPool) {
+        val scanned = pool.dex in scannedDexSet
+        if (pool.mintA in sweepMints && !(scanned && pool.mintA in readMintSet)) {
+            sweepBuffer.addLast(PoolRead.Vault(VaultRef(pool.address, pool.dex, pool.vaultA, true)))
         }
-        readVaults(vaults, FIRST_PASS_PRIORITY)
+        if (pool.mintB in sweepMints && !(scanned && pool.mintB in readMintSet)) {
+            sweepBuffer.addLast(PoolRead.Vault(VaultRef(pool.address, pool.dex, pool.vaultB, false)))
+        }
+    }
+
+    private fun sendVaultCall() {
+        if (sweepVaultCall.isEmpty()) return
+        val refs = ArrayList(sweepVaultCall)
+        sweepVaultCall.clear()
+        readVaults(refs, FIRST_PASS_PRIORITY)
+    }
+
+    private fun sendAccountCall() {
+        if (sweepAccountCall.isEmpty()) return
+        val pools = ArrayList(sweepAccountCall)
+        sweepAccountCall.clear()
         readPoolAccounts(pools, FIRST_PASS_PRIORITY)
     }
 
@@ -682,24 +775,6 @@ class BalanceReader(
         ) : PoolRead
     }
 
-    private class SweepPacer(
-        total: Int,
-        sweepTime: Duration,
-        tick: Duration,
-    ) {
-        private val perTick: Double =
-            if (total <= 0) 0.0 else total.toDouble() * tick.toNanos().toDouble() / sweepTime.toNanos().toDouble()
-        private var carry = 0.0
-
-        fun take(remaining: Int): Int {
-            if (remaining <= 0 || perTick <= 0.0) return 0
-            carry += perTick
-            val count = carry.toInt()
-            carry -= count
-            return minOf(count, remaining)
-        }
-    }
-
     companion object {
         /** Wrapped SOL; its vaults are always read (architecture.md 7.5). */
         val WRAPPED_SOL: Pubkey = Pubkey.fromBase58("So11111111111111111111111111111111111111112")
@@ -736,5 +811,8 @@ class BalanceReader(
         private const val STOP_WAIT_SECONDS = 5L
         private const val PRUNE_THRESHOLD = 100_000
         private val MINT_RETRY_GAP: Duration = Duration.ofMinutes(10)
+
+        /** A failed `getTokenAccountsByOwner` call is tried again this long after the failure (7.5). */
+        private val SCAN_RETRY_GAP: Duration = Duration.ofMinutes(1)
     }
 }

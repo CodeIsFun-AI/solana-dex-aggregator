@@ -182,6 +182,26 @@ class PoolRegistry {
             n
         }
 
+    /** The number of pools that have [mint] as mint A or mint B and belong to one of [dexes]. */
+    internal fun countOfMintInDexes(
+        mint: Pubkey,
+        dexes: Set<String>,
+    ): Int =
+        lock.read {
+            val token = findToken(RecordStore.Key.of(mint.toBytes()))
+            if (token < 0) return@read 0
+            val dexIds = dexes.mapNotNull { name -> dexNames.indexOf(name).takeIf { it >= 0 } }.toSet()
+            if (dexIds.isEmpty()) return@read 0
+            var n = 0
+            var link = tokenHeads[token]
+            while (link != 0) {
+                val id = (link - 1) shr 1
+                if (records.getByte(id, DEX).toInt() in dexIds) n++
+                link = records.getInt(id, NEXT + 4 * ((link - 1) and 1))
+            }
+            n
+        }
+
     /** Gives every pool to [consumer], one by one. */
     fun forEach(consumer: (RegistryPool) -> Unit) {
         lock.read {

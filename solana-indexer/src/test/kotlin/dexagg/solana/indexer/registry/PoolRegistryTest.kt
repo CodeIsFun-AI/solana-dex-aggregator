@@ -84,6 +84,19 @@ class PoolRegistryTest {
     }
 
     @Test
+    fun `countOfMintInDexes counts only the pools of the given DEXes`() {
+        val registry = PoolRegistry()
+        registry.add(pool(1, dex = "Raydium AMM v4", mintA = 10, mintB = 11))
+        registry.add(pool(2, dex = "Raydium CPMM", mintA = 10, mintB = 12))
+        registry.add(pool(3, dex = "Raydium CLMM", mintA = 10, mintB = 13))
+        assertEquals(2, registry.countOfMintInDexes(key(10), setOf("Raydium AMM v4", "Raydium CPMM")))
+        assertEquals(1, registry.countOfMintInDexes(key(11), setOf("Raydium AMM v4", "Raydium CPMM")))
+        assertEquals(0, registry.countOfMintInDexes(key(13), setOf("Raydium AMM v4")))
+        assertEquals(0, registry.countOfMintInDexes(key(13), emptySet()))
+        assertEquals(0, registry.countOfMintInDexes(key(99), setOf("Raydium CPMM")))
+    }
+
+    @Test
     fun `a pool with the same mint on both sides is found once`() {
         val registry = PoolRegistry()
         registry.add(pool(1, mintA = 10, mintB = 10))
