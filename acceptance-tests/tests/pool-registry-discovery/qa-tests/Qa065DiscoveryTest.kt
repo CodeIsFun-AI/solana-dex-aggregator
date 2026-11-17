@@ -12,6 +12,8 @@ import dexagg.solana.indexer.discovery.DiscoveryService
 import dexagg.solana.indexer.registry.PoolRegistry
 import dexagg.solana.indexer.store.InMemoryIndexStore
 import dexagg.solana.indexer.store.IndexStateKeys
+import dexagg.solana.indexer.store.IndexStoreException
+import dexagg.solana.indexer.store.Saver
 import dexagg.solana.rpc.Account
 import dexagg.solana.rpc.AccountFilter
 import dexagg.solana.rpc.DataSlice
@@ -47,6 +49,7 @@ class Qa065DiscoveryTest {
     private lateinit var client: SolanaRpcClient
     private lateinit var store: InMemoryIndexStore
     private lateinit var registry: PoolRegistry
+    private lateinit var saver: Saver
     private val listened = CopyOnWriteArrayList<PoolKeys>()
     private val services = mutableListOf<DiscoveryService>()
 
@@ -56,11 +59,14 @@ class Qa065DiscoveryTest {
         client = SolanaRpcClient("fake", server.url, Duration.ofSeconds(30))
         store = InMemoryIndexStore()
         registry = PoolRegistry()
+        // Discovery only notes changes to the saver now (architecture.md 7.10, ADR-019); the tests flush before reading.
+        saver = Saver(registry, store, clock, Duration.ofMillis(50))
     }
 
     @AfterEach
     fun tearDown() {
         services.forEach { it.stop() }
+        saver.close()
         client.close()
         server.stop()
     }
@@ -69,7 +75,7 @@ class Qa065DiscoveryTest {
         rpc: SolanaRpc = client,
         interval: Duration = Duration.ofHours(6),
         retryDelay: Duration = Duration.ofMinutes(1),
-    ) = DiscoveryService(rpc, adapters, registry, store, clock, interval, { listened.addAll(it) }, retryDelay).also { services.add(it) }
+    ) = DiscoveryService(rpc, adapters, registry, store, saver, clock, interval, { listened.addAll(it) }, retryDelay).also { services.add(it) }
 
     private fun key(seed: Long): Pubkey {
         val bytes = ByteArray(Pubkey.LENGTH)
@@ -130,6 +136,8 @@ class Qa065DiscoveryTest {
     }
 
     private fun storedAddresses(): Set<Pubkey> {
+        // A note only waits: flush writes it before the store is read (architecture.md 7.10, ADR-019).
+        assertTrue(saver.flush(), "the waiting changes were not written to the store")
         val set = HashSet<Pubkey>()
         store.loadPools { set.add(it.address) }
         return set
@@ -309,6 +317,7 @@ class Qa065DiscoveryTest {
         assertNull(store.getState(IndexStateKeys.LAST_DISCOVERY_AT))
         server.mode = FakeRpcMode.UP
         svc.retryFailed()
+        assertTrue(saver.flush())
         assertEquals(now, Instant.parse(assertNotNull(store.getState(IndexStateKeys.LAST_DISCOVERY_AT))))
     }
 
@@ -385,6 +394,7 @@ class Qa065DiscoveryTest {
         val flaky = FlakyRpc(client)
         flaky.failProgram = adapters[1].programId.toBase58()
         val svc = service(rpc = flaky, interval = Duration.ofMillis(200), retryDelay = Duration.ofMillis(100))
+        saver.start()
         svc.start()
         waitFor("8 pools from the four working DEXes") { registry.size == 8 }
         assertNull(store.getState(IndexStateKeys.LAST_DISCOVERY_AT))
@@ -396,20 +406,24 @@ class Qa065DiscoveryTest {
         server.putAccount(fresh)
         waitFor("a later round adds the new pool") { registry.contains(Pubkey.fromBase58(fresh.pubkey)) }
         svc.stop()
+        saver.stop()
     }
 
     @Test
-    fun `Q-065-15 a save error does not stop discovery and the pools are saved with the next save`() {
+    fun `Q-065-15 a save error does not stop discovery and the waiting pools are saved by a later write`() {
         putPools(2)
         val svc = service()
-        store.failWith = dexagg.solana.indexer.store.IndexStoreException("db down")
         svc.runRound()
-        assertEquals(10, registry.size)
-        store.failWith = null
-        // 7.10: "tries again at the next save". The next save happens when a new pool is saved.
+        store.failWith = IndexStoreException("db down")
+        assertFalse(saver.flush())
+        // Discovery goes on while the store fails: a new pool is still found and waits to be saved.
         server.putAccount(account(adapters[0], 777_004))
-        svc.runRound()
+        val result = svc.runRound()
+        assertEquals(1, result.newPools)
         assertEquals(11, registry.size)
+        // The store works again: the next write saves every waiting pool, with no new pool needed.
+        store.failWith = null
+        assertTrue(saver.flush())
         assertEquals(11, storedAddresses().size)
     }
 }

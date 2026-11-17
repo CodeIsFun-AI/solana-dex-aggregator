@@ -9,6 +9,7 @@ import dexagg.solana.indexer.price.PriceRunResult
 import dexagg.solana.indexer.price.PriceRunner
 import dexagg.solana.indexer.registry.PoolRegistry
 import dexagg.solana.indexer.store.InMemoryIndexStore
+import dexagg.solana.indexer.store.Saver
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.lang.reflect.Method
@@ -43,9 +44,14 @@ class Qa066PriceBookTest {
     private val clock = Clock.fixed(now, ZoneOffset.UTC)
     private var next = 1000L
     private val runners = mutableListOf<PriceRunner>()
+    private val savers = mutableListOf<Saver>()
+    private var lastSaver: Saver? = null
 
     @AfterEach
-    fun tearDown() = runners.forEach { it.close() }
+    fun tearDown() {
+        runners.forEach { it.close() }
+        savers.forEach { it.close() }
+    }
 
     private fun token() = key(next++)
 
@@ -78,7 +84,14 @@ class Qa066PriceBookTest {
         store: InMemoryIndexStore = InMemoryIndexStore(),
         listener: IndexedSetListener = IndexedSetListener.NONE,
         interval: Duration = Duration.ofSeconds(60),
-    ): PriceRunner = PriceRunner(registry, store, clock, setOf(usdc, usdt), BigDecimal(limit), interval, decimals, listener).also { runners += it }
+    ): PriceRunner {
+        // The runner notes the indexed flags to the saver now (architecture.md 7.10, ADR-019); the tests flush
+        // before they read the store.
+        val saver = Saver(registry, store, clock).also { savers += it }
+        lastSaver = saver
+        return PriceRunner(registry, saver, clock, setOf(usdc, usdt), BigDecimal(limit), interval, decimals, listener)
+            .also { runners += it }
+    }
 
     // Q-066-1: limit boundary, above / at / below.
     @Test
@@ -129,6 +142,8 @@ class Qa066PriceBookTest {
         store: InMemoryIndexStore,
         pool: Pubkey,
     ): Boolean {
+        // The indexed flag is only noted; flush writes it before the store is read.
+        lastSaver?.flush()
         var found = false
         store.loadPools { if (it.address == pool) found = it.indexed }
         return found
