@@ -769,6 +769,31 @@ class IndexedPoolsIntegrationTest {
     }
 
     @Test
+    fun `after a liveAccounts failure in a full read the next call gets an empty lastAccounts and a build works`() {
+        newIndexedPools(fullReadTime = Duration.ofSeconds(60))
+        indexedPools.start()
+        val fixture = addPool(marker = 1)
+        join(fixture)
+        waitFor("the first build") { builtMarker(fixture.address) == 1L }
+        waitForQuiet()
+
+        adapter.failingLiveAccounts.add(fixture.address)
+        clock.advance(Duration.ofSeconds(60))
+        indexedPools.tick()
+        waitFor("the full read failure") { viewOf(fixture.address).data is IndexedPoolData.Failed }
+        waitForQuiet()
+
+        // The adapter works again: the next full read builds the pool, and its liveAccounts call gets no last accounts.
+        adapter.failingLiveAccounts.remove(fixture.address)
+        clock.advance(Duration.ofSeconds(60))
+        indexedPools.tick()
+        waitFor("the full read builds the pool") { builtMarker(fixture.address) == 1L }
+        val last = adapter.lastAccountsSeen.getValue(fixture.address).last()
+        assertTrue(last.isEmpty(), "the failure leaves no live accounts for the next refresh (ADR-016)")
+        assertIs<IndexedPoolData.Built>(viewOf(fixture.address).data, "the view gives the built pool again")
+    }
+
+    @Test
     fun `after a liveAccounts failure in a change the next call gets an empty lastAccounts and a build works`() {
         newIndexedPools()
         val fixture = addPool(marker = 1)
@@ -777,11 +802,19 @@ class IndexedPoolsIntegrationTest {
         waitForQuiet()
 
         adapter.failingLiveAccounts.add(fixture.address)
+        recording.calls.clear()
         server.slot = 5_000
         putPoolAccount(fixture, marker = 2)
         indexedPools.onAccountChanged(fixture.address, 5_000, changedAccount(fixture, marker = 2), clock.instant())
         waitFor("the change failure") { viewOf(fixture.address).data is IndexedPoolData.Failed }
         waitForQuiet()
+
+        // The failing change sends no live-account read (7.6 "Live-account list fails").
+        val liveAddresses = fixture.live.map { it.toBase58() }.toSet()
+        assertTrue(
+            recording.calls.none { call -> call.addresses.any { it in liveAddresses } },
+            "no live-account read after the failure",
+        )
 
         // The adapter works again: a higher change builds the pool, and its liveAccounts call gets no last accounts.
         adapter.failingLiveAccounts.remove(fixture.address)
