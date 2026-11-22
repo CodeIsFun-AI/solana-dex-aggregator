@@ -45,6 +45,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** A clock the test moves by hand (technical standards 8). */
@@ -607,7 +608,49 @@ class IndexedPoolsIntegrationTest {
     }
 
     @Test
-    fun `a liveAccounts failure in a catch-up gives one WARN and keeps the pool's data`() {
+    fun `a liveAccounts failure in the first catch-up is a build failure with the answer's read time and one WARN`() {
+        var sessions: List<LiveSessionSource.Session> = emptyList()
+        newIndexedPools(liveSessions = LiveSessionSource { sessions })
+        indexedPools.start()
+        val fixture = addPool(marker = 1)
+        adapter.failingLiveAccounts.add(fixture.address)
+        val logger = LoggerFactory.getLogger(IndexedPools::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            join(fixture)
+            waitFor("the catch-up failure") { viewOf(fixture.address).data is IndexedPoolData.Failed }
+            waitForQuiet()
+            val failed = assertIs<IndexedPoolData.Failed>(viewOf(fixture.address).data)
+            assertTrue(
+                failed.reason.contains("the live accounts cannot be listed"),
+                "the reason names the live-account list: ${failed.reason}",
+            )
+            assertEquals(now, failed.readTime, "the pool-account answer's received time (5.4)")
+            assertEquals(1, warnings(appender, fixture.address).size, "one WARN for the failure")
+
+            // The failing refresh sends no live-account read.
+            val liveAddresses = fixture.live.map { it.toBase58() }.toSet()
+            assertTrue(
+                recording.calls.none { call -> call.addresses.any { it in liveAddresses } },
+                "no live-account read after the failure",
+            )
+
+            // The read time ends the catch-up: no new read on the next tick, and no second WARN.
+            val calls = recording.calls.size
+            clock.advance(Duration.ofSeconds(5))
+            indexedPools.tick()
+            waitForQuiet()
+            assertEquals(calls, recording.calls.size, "no new catch-up on the next tick")
+            assertEquals(1, warnings(appender, fixture.address).size, "no second WARN")
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+        }
+    }
+
+    @Test
+    fun `a liveAccounts failure in a catch-up of a pool with data is a build failure and does not repeat`() {
         var sessions: List<LiveSessionSource.Session> = emptyList()
         newIndexedPools(liveSessions = LiveSessionSource { sessions })
         indexedPools.start()
@@ -622,16 +665,29 @@ class IndexedPoolsIntegrationTest {
         val appender = ListAppender<ILoggingEvent>().apply { start() }
         logger.addAppender(appender)
         try {
+            recording.calls.clear()
             clock.advance(Duration.ofSeconds(10))
             indexedPools.tick()
-            waitFor("the warning") { warnings(appender, fixture.address).isNotEmpty() }
+            waitFor("the catch-up failure") { viewOf(fixture.address).data is IndexedPoolData.Failed }
             waitForQuiet()
-            assertEquals(1L, builtMarker(fixture.address), "the pool keeps its data")
+            val failed = assertIs<IndexedPoolData.Failed>(viewOf(fixture.address).data)
+            assertEquals(clock.instant(), failed.readTime, "the new answer's received time (5.4)")
+            assertNull(builtMarker(fixture.address), "the pool is not published as built")
+            assertEquals(1, warnings(appender, fixture.address).size, "one WARN for the failure")
 
-            // The same failure on the next tick gives no second line.
+            // The failing refresh sends no live-account read.
+            val liveAddresses = fixture.live.map { it.toBase58() }.toSet()
+            assertTrue(
+                recording.calls.none { call -> call.addresses.any { it in liveAddresses } },
+                "no live-account read after the failure",
+            )
+
+            // The read time ends the catch-up: no new one on every tick of this session.
+            val calls = recording.calls.size
             clock.advance(Duration.ofSeconds(5))
             indexedPools.tick()
             waitForQuiet()
+            assertEquals(calls, recording.calls.size, "no new catch-up while the same session is live")
             assertEquals(1, warnings(appender, fixture.address).size, "one WARN until the failure changes")
         } finally {
             logger.detachAppender(appender)
@@ -640,7 +696,7 @@ class IndexedPoolsIntegrationTest {
     }
 
     @Test
-    fun `a liveAccounts failure in a full read gives one WARN and keeps the pool's data`() {
+    fun `a liveAccounts failure in a full read is a build failure and the next full read gives no second WARN`() {
         newIndexedPools(fullReadTime = Duration.ofSeconds(60))
         indexedPools.start()
         val fixture = addPool(marker = 1)
@@ -653,21 +709,121 @@ class IndexedPoolsIntegrationTest {
         val appender = ListAppender<ILoggingEvent>().apply { start() }
         logger.addAppender(appender)
         try {
+            recording.calls.clear()
             clock.advance(Duration.ofSeconds(60))
             indexedPools.tick()
-            waitFor("the warning") { warnings(appender, fixture.address).isNotEmpty() }
+            waitFor("the full read failure") { viewOf(fixture.address).data is IndexedPoolData.Failed }
             waitForQuiet()
-            assertEquals(1L, builtMarker(fixture.address), "the pool keeps its data")
+            val failed = assertIs<IndexedPoolData.Failed>(viewOf(fixture.address).data)
+            assertEquals(clock.instant(), failed.readTime, "the pool-account answer's received time (5.4)")
+            assertNull(builtMarker(fixture.address), "the pool is not published as built")
+            assertEquals(1, warnings(appender, fixture.address).size, "one WARN for the failure")
 
-            // The same failure on the next full read gives no second line.
+            // The failing refresh sends no live-account read.
+            val liveAddresses = fixture.live.map { it.toBase58() }.toSet()
+            assertTrue(
+                recording.calls.none { call -> call.addresses.any { it in liveAddresses } },
+                "no live-account read after the failure",
+            )
+
+            // The next full read reads the pool again and gives no second WARN.
+            recording.calls.clear()
             clock.advance(Duration.ofSeconds(60))
             indexedPools.tick()
+            waitFor("the next full read reads the pool") {
+                recording.calls.any { call -> fixture.address.toBase58() in call.addresses }
+            }
             waitForQuiet()
             assertEquals(1, warnings(appender, fixture.address).size, "one WARN until the failure changes")
         } finally {
             logger.detachAppender(appender)
             appender.stop()
         }
+    }
+
+    @Test
+    fun `after a liveAccounts failure in a catch-up the next call gets an empty lastAccounts and a build works`() {
+        var sessions: List<LiveSessionSource.Session> = emptyList()
+        newIndexedPools(fullReadTime = Duration.ofSeconds(60), liveSessions = LiveSessionSource { sessions })
+        indexedPools.start()
+        val fixture = addPool(marker = 1)
+        join(fixture)
+        waitFor("the first build") { builtMarker(fixture.address) == 1L }
+        waitForQuiet()
+
+        adapter.failingLiveAccounts.add(fixture.address)
+        sessions = listOf(LiveSessionSource.Session("new", now.plusSeconds(1)))
+        clock.advance(Duration.ofSeconds(10))
+        indexedPools.tick()
+        waitFor("the catch-up failure") { viewOf(fixture.address).data is IndexedPoolData.Failed }
+        waitForQuiet()
+
+        // The adapter works again: the next full read builds the pool, and its liveAccounts call gets no last accounts.
+        adapter.failingLiveAccounts.remove(fixture.address)
+        clock.advance(Duration.ofSeconds(60))
+        indexedPools.tick()
+        waitFor("the full read builds the pool") { builtMarker(fixture.address) == 1L }
+        val last = adapter.lastAccountsSeen.getValue(fixture.address).last()
+        assertTrue(last.isEmpty(), "the failure leaves no live accounts for the next refresh (ADR-016)")
+        assertIs<IndexedPoolData.Built>(viewOf(fixture.address).data, "the view gives the built pool again")
+    }
+
+    @Test
+    fun `after a liveAccounts failure in a full read the next call gets an empty lastAccounts and a build works`() {
+        newIndexedPools(fullReadTime = Duration.ofSeconds(60))
+        indexedPools.start()
+        val fixture = addPool(marker = 1)
+        join(fixture)
+        waitFor("the first build") { builtMarker(fixture.address) == 1L }
+        waitForQuiet()
+
+        adapter.failingLiveAccounts.add(fixture.address)
+        clock.advance(Duration.ofSeconds(60))
+        indexedPools.tick()
+        waitFor("the full read failure") { viewOf(fixture.address).data is IndexedPoolData.Failed }
+        waitForQuiet()
+
+        // The adapter works again: the next full read builds the pool, and its liveAccounts call gets no last accounts.
+        adapter.failingLiveAccounts.remove(fixture.address)
+        clock.advance(Duration.ofSeconds(60))
+        indexedPools.tick()
+        waitFor("the full read builds the pool") { builtMarker(fixture.address) == 1L }
+        val last = adapter.lastAccountsSeen.getValue(fixture.address).last()
+        assertTrue(last.isEmpty(), "the failure leaves no live accounts for the next refresh (ADR-016)")
+        assertIs<IndexedPoolData.Built>(viewOf(fixture.address).data, "the view gives the built pool again")
+    }
+
+    @Test
+    fun `after a liveAccounts failure in a change the next call gets an empty lastAccounts and a build works`() {
+        newIndexedPools()
+        val fixture = addPool(marker = 1)
+        join(fixture)
+        waitFor("the first build") { builtMarker(fixture.address) == 1L }
+        waitForQuiet()
+
+        adapter.failingLiveAccounts.add(fixture.address)
+        recording.calls.clear()
+        server.slot = 5_000
+        putPoolAccount(fixture, marker = 2)
+        indexedPools.onAccountChanged(fixture.address, 5_000, changedAccount(fixture, marker = 2), clock.instant())
+        waitFor("the change failure") { viewOf(fixture.address).data is IndexedPoolData.Failed }
+        waitForQuiet()
+
+        // The failing change sends no live-account read (7.6 "Live-account list fails").
+        val liveAddresses = fixture.live.map { it.toBase58() }.toSet()
+        assertTrue(
+            recording.calls.none { call -> call.addresses.any { it in liveAddresses } },
+            "no live-account read after the failure",
+        )
+
+        // The adapter works again: a higher change builds the pool, and its liveAccounts call gets no last accounts.
+        adapter.failingLiveAccounts.remove(fixture.address)
+        server.slot = 6_000
+        putPoolAccount(fixture, marker = 2)
+        indexedPools.onAccountChanged(fixture.address, 6_000, changedAccount(fixture, marker = 2), clock.instant())
+        waitFor("the change builds the pool") { builtMarker(fixture.address) == 2L }
+        val last = adapter.lastAccountsSeen.getValue(fixture.address).last()
+        assertTrue(last.isEmpty(), "the failure leaves no live accounts for the next refresh (ADR-016)")
     }
 
     // ---- Fixtures ----

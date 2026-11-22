@@ -105,7 +105,8 @@ data class IndexedPoolView(
  * * **Catch-up** (priority 2): a pool with no read time yet, or whose read time is before the `liveSince` of every
  *   live session (only while a session is live). Two steps: the pool account, then the live accounts (with
  *   `lastAccounts`) and the mints. A pool-account answer with no pool account or no Clock sysvar is a build failure,
- *   with that answer's received time as the read time (7.6 "Missing pool account").
+ *   with that answer's received time as the read time (7.6 "Missing pool account"). A `liveAccounts` failure is a
+ *   build failure in the same way (7.6 "Live-account list fails").
  * * **Full read** (priority 4): every indexed pool once per [fullReadTime], in full calls ("Full calls", 7.6). The
  *   pools go in groups of [GROUP_SIZE]; one call reads the pool accounts of a group, then calls of [GROUP_SIZE] read
  *   their live accounts and mints. Each call also holds the Clock sysvar, so it holds 100 addresses. A group holds
@@ -320,11 +321,10 @@ class IndexedPools(
             try {
                 state.adapter.liveAccounts(static, account, last).distinct()
             } catch (e: Exception) {
-                failWithoutRead(state, slot, receivedAt, "liveAccounts failed: ${e.message}")
+                failWithoutRead(state, slot, receivedAt, liveAccountsFailure(e), dropLiveAccounts = true)
                 finishChangeRead(state)
                 return
             }
-        clearLiveAccountsFailure(state)
         val mints = mintsToRead(static, always = false)
         readAccounts(PRIORITY_CHANGE, live + mints) { answers ->
             val first = answers.values.firstOrNull()
@@ -382,6 +382,7 @@ class IndexedPools(
         slot: Long,
         receivedAt: Instant,
         reason: String,
+        dropLiveAccounts: Boolean = false,
     ) {
         synchronized(state.lock) {
             if (slot < state.poolSlot) return
@@ -389,6 +390,7 @@ class IndexedPools(
             state.readTime = receivedAt
             state.built = null
             state.failure = reason
+            if (dropLiveAccounts) state.liveAccounts = emptyMap()
             warnFailure(state, reason)
         }
     }
@@ -467,11 +469,23 @@ class IndexedPools(
                 try {
                     state.adapter.liveAccounts(static, account, last).distinct()
                 } catch (e: Exception) {
-                    warnLiveAccountsFailure(state, e)
+                    // The adapter cannot list the live accounts: a build failure with the pool-account answer's read
+                    // time, as for a missing pool account (7.6 "Live-account list fails"). The read time ends the
+                    // catch-up, so it does not repeat on every tick while the same sessions are live.
+                    applyBuild(
+                        state,
+                        product(
+                            static,
+                            account,
+                            answer.contextSlot,
+                            emptyMap(),
+                            answer.receivedAt,
+                            BuildResult.Failed(liveAccountsFailure(e)),
+                        ),
+                    )
                     endCatchUp(state)
                     return@readAccounts
                 }
-            clearLiveAccountsFailure(state)
             val mints = mintsToRead(static, always = true)
             readAccounts(PRIORITY_CATCH_UP, live + mints) { answers ->
                 mints.forEach { readMint(it, answers[it]?.account) }
@@ -594,10 +608,22 @@ class IndexedPools(
                 try {
                     state.adapter.liveAccounts(static, account, last).distinct()
                 } catch (e: Exception) {
-                    warnLiveAccountsFailure(state, e)
+                    // The adapter cannot list the live accounts: a build failure with the pool-account answer's read
+                    // time, as for a missing pool account (7.6 "Live-account list fails"). The pool keeps no live
+                    // accounts.
+                    applyBuild(
+                        state,
+                        product(
+                            static,
+                            account,
+                            answer.contextSlot,
+                            emptyMap(),
+                            answer.receivedAt,
+                            BuildResult.Failed(liveAccountsFailure(e)),
+                        ),
+                    )
                     continue
                 }
-            clearLiveAccountsFailure(state)
             val mints = mintsToRead(static, always = true)
             plans.add(GroupPlan(state, static, account, answer.contextSlot, answer.receivedAt, answer.clock, live, mints))
             addresses.addAll(live)
@@ -713,28 +739,8 @@ class IndexedPools(
         log.warn("The indexed pool {} cannot be built: {}", state.keys.address, reason)
     }
 
-    /** Logs one `WARN` for a handled `liveAccounts` failure, once per pool until the failure changes (11). */
-    private fun warnLiveAccountsFailure(
-        state: PoolState,
-        error: Exception,
-    ) {
-        val reason = error.toString()
-        val warn =
-            synchronized(state.lock) {
-                if (state.lastWarnedLiveAccountsFailure == reason) {
-                    false
-                } else {
-                    state.lastWarnedLiveAccountsFailure = reason
-                    true
-                }
-            }
-        if (warn) log.warn("The live accounts of the indexed pool {} cannot be read: {}", state.keys.address, reason)
-    }
-
-    /** Clears the last `liveAccounts` failure, so a later failure logs again. */
-    private fun clearLiveAccountsFailure(state: PoolState) {
-        synchronized(state.lock) { state.lastWarnedLiveAccountsFailure = null }
-    }
+    /** The reason of a build failure caused by a `liveAccounts` error (7.6 "Live-account list fails"). */
+    private fun liveAccountsFailure(error: Exception): String = "the live accounts cannot be listed: ${error.message}"
 
     // ---- Tokens ----
 
@@ -911,9 +917,6 @@ class IndexedPools(
 
         /** The last warning line given for a build failure: one per pool until the failure changes (11). */
         var lastWarnedFailure: String? = null
-
-        /** The last `liveAccounts` failure that gave a warning line: one per pool until the failure changes. */
-        var lastWarnedLiveAccountsFailure: String? = null
 
         /** The time the data used by the last build was received (5.4), or `null` with no data yet. */
         var readTime: Instant? = null
