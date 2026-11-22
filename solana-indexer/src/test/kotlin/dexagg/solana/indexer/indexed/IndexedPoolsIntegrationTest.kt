@@ -8,13 +8,17 @@ import dexagg.core.market.QuoteResult
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.pool.DexAdapter
 import dexagg.solana.dex.pool.PoolKeys
+import dexagg.solana.dex.pool.PriceFraction
 import dexagg.solana.dex.token.MetaplexMetadata
 import dexagg.solana.indexer.balance.TokenData
+import dexagg.solana.indexer.price.IndexedSetListener
+import dexagg.solana.indexer.price.PriceRunner
 import dexagg.solana.indexer.read.CLOCK_SYSVAR_ADDRESS
 import dexagg.solana.indexer.read.ReadQueue
 import dexagg.solana.indexer.registry.PoolRegistry
 import dexagg.solana.indexer.store.InMemoryIndexStore
 import dexagg.solana.indexer.store.Saver
+import dexagg.solana.indexer.store.StoredPool
 import dexagg.solana.rpc.Account
 import dexagg.solana.rpc.AccountFilter
 import dexagg.solana.rpc.DataSlice
@@ -32,6 +36,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
+import java.math.BigDecimal
 import java.math.BigInteger
 import java.time.Clock
 import java.time.Duration
@@ -113,6 +118,10 @@ class IndexedPoolsIntegrationTest {
     private lateinit var queue: ReadQueue
     private lateinit var adapter: FakeDexAdapter
     private lateinit var indexedPools: IndexedPools
+    private lateinit var priceRunner: PriceRunner
+
+    /** The listener the price runner tells; set to the part once it exists. */
+    private var indexedSetListener: IndexedSetListener = IndexedSetListener.NONE
     private var stream: StreamPool? = null
     private var next = 1L
 
@@ -143,9 +152,22 @@ class IndexedPoolsIntegrationTest {
     private fun newIndexedPools(
         fullReadTime: Duration = Duration.ofMinutes(20),
         liveSessions: LiveSessionSource = LiveSessionSource.NONE,
+        anchors: Set<Pubkey> = emptySet(),
+        liquidityLimitUsd: BigDecimal = BigDecimal("10000"),
     ): IndexedPools {
         queue = ReadQueue(recording, clock)
         queue.start()
+        priceRunner =
+            PriceRunner(
+                registry,
+                saver,
+                clock,
+                anchors,
+                liquidityLimitUsd,
+                Duration.ofSeconds(60),
+                tokenData,
+                IndexedSetListener { joined, left -> indexedSetListener.onChange(joined, left) },
+            )
         indexedPools =
             IndexedPools(
                 registry,
@@ -157,7 +179,9 @@ class IndexedPoolsIntegrationTest {
                 fullReadTime,
                 Duration.ofHours(1),
                 liveSessions,
+                priceRunner,
             )
+        indexedSetListener = indexedPools
         return indexedPools
     }
 
@@ -826,6 +850,179 @@ class IndexedPoolsIntegrationTest {
         assertTrue(last.isEmpty(), "the failure leaves no live accounts for the next refresh (ADR-016)")
     }
 
+    // ---- Registry data (SOLANADEXA-105) ----
+
+    @Test
+    fun `after a change, a catch-up, and a full read the registry holds the priced vault amounts and the read time`() {
+        val mintA = mint(6)
+        val mintB = mint(6)
+        newIndexedPools(fullReadTime = Duration.ofSeconds(60), anchors = setOf(mintA))
+        val fixture = addPool(mintA = mintA, mintB = mintB)
+        putVaultAmount(fixture.vaultA, 500)
+        putVaultAmount(fixture.vaultB, 700)
+        indexedPools.start()
+        join(fixture)
+        waitFor("the catch-up reads the amounts") { registry.get(fixture.address)?.amountA == BigInteger.valueOf(500) }
+
+        val afterCatchUp = assertNotNull(registry.get(fixture.address))
+        assertEquals(BigInteger.valueOf(500), afterCatchUp.amountA, "the amount of the priced vault")
+        assertNull(afterCatchUp.amountB, "the amount of the vault of a token with no price is not put")
+        assertEquals(now, afterCatchUp.amountsReadAt, "the read time of the catch-up (5.4)")
+
+        // A change reads the live accounts again and puts the new amount.
+        clock.advance(Duration.ofSeconds(5))
+        server.slot = 2_000
+        putVaultAmount(fixture.vaultA, 600)
+        putPoolAccount(fixture, marker = 2)
+        indexedPools.onAccountChanged(fixture.address, 2_000, changedAccount(fixture, marker = 2), clock.instant())
+        waitFor("the change puts the new amount") { registry.get(fixture.address)?.amountA == BigInteger.valueOf(600) }
+        assertEquals(clock.instant(), registry.get(fixture.address)?.amountsReadAt, "the read time of the change")
+        assertNull(registry.get(fixture.address)?.amountB, "the unpriced vault stays without an amount")
+
+        // The full read puts the amount of its own refresh.
+        clock.advance(Duration.ofSeconds(60))
+        server.slot = 3_000
+        putVaultAmount(fixture.vaultA, 800)
+        putPoolAccount(fixture, marker = 3)
+        indexedPools.tick()
+        waitFor("the full read puts the new amount") { registry.get(fixture.address)?.amountA == BigInteger.valueOf(800) }
+        assertEquals(clock.instant(), registry.get(fixture.address)?.amountsReadAt, "the read time of the full read")
+    }
+
+    @Test
+    fun `a price source's spot price follows its last refresh and a pool with no spot price gets none`() {
+        val mintA = mint(6)
+        val mintB = mint(6)
+        newIndexedPools(anchors = setOf(mintA, mintB))
+        val concentrated = addPool(mintA = mintA, mintB = mintB)
+        val constant = addPool(mintA = mintA, mintB = mintB)
+        val notSource = addPool(mintA = mintA, mintB = mintB)
+        registry.setSpotPrice(concentrated.address, PriceFraction(BigInteger.ONE, BigInteger.ONE))
+        registry.setSpotPrice(constant.address, PriceFraction(BigInteger.ONE, BigInteger.ONE))
+        adapter.spotPriceOf = { address, amounts ->
+            when (address) {
+                // A concentrated pool gives its price from the pool account, not from the vault amounts.
+                concentrated.address -> PriceFraction(BigInteger.valueOf(99), BigInteger.ONE)
+
+                // A constant-product pool gives reserve B / reserve A.
+                constant.address -> PriceFraction(amounts.second, amounts.first)
+
+                else -> PriceFraction(BigInteger.valueOf(123), BigInteger.ONE)
+            }
+        }
+        putVaultAmount(concentrated.vaultA, 10)
+        putVaultAmount(concentrated.vaultB, 20)
+        putVaultAmount(constant.vaultA, 1_000)
+        putVaultAmount(constant.vaultB, 5)
+        putVaultAmount(notSource.vaultA, 30)
+        putVaultAmount(notSource.vaultB, 40)
+
+        listOf(concentrated, constant, notSource).forEach { join(it) }
+        waitFor("the three catch-ups end") {
+            listOf(concentrated, constant, notSource).all { builtMarker(it.address) != null }
+        }
+        waitForQuiet()
+        assertEquals(
+            PriceFraction(BigInteger.valueOf(99), BigInteger.ONE),
+            registry.get(concentrated.address)?.spotPrice,
+            "the concentrated source's price follows the refresh",
+        )
+        assertEquals(
+            PriceFraction(BigInteger.valueOf(5), BigInteger.valueOf(1_000)),
+            registry.get(constant.address)?.spotPrice,
+            "the constant-product source's price follows both vault amounts of the refresh",
+        )
+        assertNull(registry.get(notSource.address)?.spotPrice, "a pool that is not a price source gets no price")
+
+        // The next refresh moves the constant-product price, and a null result keeps the old one.
+        clock.advance(Duration.ofSeconds(10))
+        server.slot = 2_000
+        putVaultAmount(constant.vaultA, 2_000)
+        putPoolAccount(constant, marker = 2)
+        indexedPools.onAccountChanged(constant.address, 2_000, changedAccount(constant, marker = 2), clock.instant())
+        waitFor("the change puts the new amount") { registry.get(constant.address)?.amountA == BigInteger.valueOf(2_000) }
+        assertEquals(
+            PriceFraction(BigInteger.valueOf(5), BigInteger.valueOf(2_000)),
+            registry.get(constant.address)?.spotPrice,
+            "the price follows the amounts of the last refresh",
+        )
+
+        val kept = assertNotNull(registry.get(constant.address)?.spotPrice)
+        adapter.spotPriceOf = { _, _ -> null }
+        clock.advance(Duration.ofSeconds(10))
+        server.slot = 3_000
+        putPoolAccount(constant, marker = 3)
+        indexedPools.onAccountChanged(constant.address, 3_000, changedAccount(constant, marker = 3), clock.instant())
+        waitFor("the change with no spot price") { registry.get(constant.address)?.amountsReadAt == clock.instant() }
+        assertEquals(kept, registry.get(constant.address)?.spotPrice, "a null result keeps the old spot price")
+    }
+
+    @Test
+    fun `a refresh whose build fails still puts its amounts`() {
+        val mintA = mint(6)
+        val mintB = mint(6)
+        newIndexedPools(anchors = setOf(mintA))
+        val fixture = addPool(mintA = mintA, mintB = mintB, status = 1)
+        putVaultAmount(fixture.vaultA, 777)
+        join(fixture)
+        waitFor("the failed build") { viewOf(fixture.address).data is IndexedPoolData.Failed }
+        waitFor("the amounts of the failed refresh") { registry.get(fixture.address)?.amountA == BigInteger.valueOf(777) }
+        assertEquals(now, registry.get(fixture.address)?.amountsReadAt, "the read time of the failed refresh")
+    }
+
+    @Test
+    fun `the indexed pools note the changed amounts to the saver and write nothing to the store themselves`() {
+        val mintA = mint(6)
+        val mintB = mint(6)
+        newIndexedPools(anchors = setOf(mintA))
+        val fixture = addPool(mintA = mintA, mintB = mintB)
+        putVaultAmount(fixture.vaultA, 111)
+        assertTrue(saver.flush(), "the pool is saved before the refresh")
+        assertNull(storedPools()[fixture.address]?.amountA, "the pool is saved without an amount")
+
+        join(fixture)
+        waitFor("the catch-up puts the amount") { registry.get(fixture.address)?.amountA == BigInteger.valueOf(111) }
+        waitForQuiet()
+
+        assertNull(storedPools()[fixture.address]?.amountA, "the indexed pools write nothing to the store themselves")
+        assertTrue(saver.flush(), "the note is written")
+        assertEquals(BigInteger.valueOf(111), storedPools()[fixture.address]?.amountA, "the store holds the new amount")
+        assertEquals(now, storedPools()[fixture.address]?.amountsReadAt, "the store holds the read time")
+    }
+
+    @Test
+    fun `SOLANADEXA-11 AC 4 an indexed pool whose priced vault amount falls below the limit leaves the set at the next price round`() {
+        val mintA = mint(6)
+        val mintB = mint(6)
+        newIndexedPools(anchors = setOf(mintA), liquidityLimitUsd = BigDecimal("100"))
+        val fixture = addPool(mintA = mintA, mintB = mintB)
+        // The balance reader's read made the pool above the limit first (7.5); it is not in the indexed set yet.
+        registry.setIndexed(fixture.address, false)
+        tokenData.put(mintA, dexagg.solana.dex.keys.ProgramIds.SPL_TOKEN, 6)
+        registry.setAmounts(fixture.address, BigInteger.valueOf(200_000_000), null, now)
+        putVaultAmount(fixture.vaultA, 200_000_000)
+        priceRunner.runOnce()
+        assertTrue(indexedPools.isIndexed(fixture.address), "the pool joins the indexed set")
+        waitFor("the catch-up of the new indexed pool") { builtMarker(fixture.address) != null }
+        waitForQuiet()
+
+        // The priced vault amount falls below the limit; only the indexed pools part gets the change (7.3).
+        clock.advance(Duration.ofSeconds(5))
+        server.slot = 2_000
+        putVaultAmount(fixture.vaultA, 50_000_000)
+        putPoolAccount(fixture, marker = 2)
+        indexedPools.onAccountChanged(fixture.address, 2_000, changedAccount(fixture, marker = 2), clock.instant())
+        waitFor("the change puts the lower amount") { registry.get(fixture.address)?.amountA == BigInteger.valueOf(50_000_000) }
+        waitForQuiet()
+
+        // The next price round uses the registry amount and makes no read; the pool leaves the set.
+        recording.calls.clear()
+        priceRunner.runOnce()
+        assertTrue(recording.calls.isEmpty(), "the price round makes no read")
+        assertFalse(registry.get(fixture.address)?.indexed ?: true, "the pool is no longer indexed")
+        assertFalse(indexedPools.isIndexed(fixture.address), "the pool leaves the indexed set")
+    }
+
     // ---- Fixtures ----
 
     private class Fixture(
@@ -846,7 +1043,8 @@ class IndexedPoolsIntegrationTest {
         val address = key()
         val vaultA = key()
         val vaultB = key()
-        val live = listOf(key(), key())
+        // As the real adapters do, the live accounts hold both vaults.
+        val live = listOf(vaultA, vaultB)
         val fixture = Fixture(address, mintA, mintB, vaultA, vaultB, live)
         putPoolAccount(fixture, marker, status)
         live.forEach { putAccount(it, ByteArray(16)) }
@@ -904,6 +1102,23 @@ class IndexedPoolsIntegrationTest {
         owner: Pubkey = adapter.programId,
     ) {
         server.putAccount(FakeAccount(address.toBase58(), owner.toBase58(), 1, false, data))
+    }
+
+    /** Puts a token account whose amount (the `u64` at bytes 64 to 71) is [amount] (7.5). */
+    private fun putVaultAmount(
+        vault: Pubkey,
+        amount: Long,
+    ) {
+        val data = ByteArray(72)
+        putU64(data, 64, amount)
+        putAccount(vault, data)
+    }
+
+    /** The pools the store holds now, by address. */
+    private fun storedPools(): Map<Pubkey, StoredPool> {
+        val pools = ArrayList<StoredPool>()
+        store.loadPools { pools.add(it) }
+        return pools.associateBy { it.address }
     }
 
     private fun putClock() {
