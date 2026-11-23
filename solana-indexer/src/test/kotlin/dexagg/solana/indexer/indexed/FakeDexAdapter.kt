@@ -56,6 +56,10 @@ class FakeDexAdapter(
     /** Pools whose `liveAccounts` call throws, to test the warning line of a handled adapter failure. */
     val failingLiveAccounts = ConcurrentHashMap.newKeySet<Pubkey>()
 
+    /** The spot price of a pool, by its address and the vault amounts given; `null` when the test sets none. */
+    @Volatile
+    var spotPriceOf: ((Pubkey, Pair<BigInteger, BigInteger>) -> PriceFraction?)? = null
+
     override val discovery: PoolDiscovery = PoolDiscovery(POOL_ACCOUNT_SIZE, null, MINT_A, 64)
 
     override fun decodePool(
@@ -122,7 +126,10 @@ class FakeDexAdapter(
         static: PoolStatic,
         poolAccount: SolanaAccount,
         vaultAmounts: Pair<BigInteger, BigInteger>,
-    ): PriceFraction? = null
+    ): PriceFraction? {
+        val address = (static as? FakePoolStatic)?.address ?: return null
+        return spotPriceOf?.invoke(address, vaultAmounts)
+    }
 
     /** The swap gives [out], whatever its input: the tests read the marker of the pool built last. */
     private class MarkerMath(

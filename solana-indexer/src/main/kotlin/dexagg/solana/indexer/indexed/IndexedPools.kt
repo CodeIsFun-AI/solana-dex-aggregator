@@ -16,6 +16,7 @@ import dexagg.solana.dex.token.TokenDecodeException
 import dexagg.solana.dex.token.TokenSymbol
 import dexagg.solana.indexer.balance.TokenData
 import dexagg.solana.indexer.price.IndexedSetListener
+import dexagg.solana.indexer.price.PriceRunner
 import dexagg.solana.indexer.read.ReadCallback
 import dexagg.solana.indexer.read.ReadOutcome
 import dexagg.solana.indexer.read.ReadQueue
@@ -27,6 +28,7 @@ import dexagg.solana.rpc.Account
 import dexagg.solana.rpc.LiveStreamSession
 import dexagg.solana.rpc.PoolChangeStream
 import org.slf4j.LoggerFactory
+import java.math.BigInteger
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -118,8 +120,16 @@ data class IndexedPoolView(
  * accounts): its epoch, its chain time, and its slot, never `null` (6.4). The symbol of a token of an indexed pool is
  * read once (6.2) and noted to the [saver] (7.10).
  *
+ * **Registry data** (7.6 "Registry data"): when a refresh read the live accounts (change, catch-up, or full read; also
+ * when the build fails), the part puts the amount of each vault whose mint has a price, is an anchor mint, or is
+ * wrapped SOL into the registry, with the refresh's read time (5.4). A missing vault account clears its amount, and
+ * the amount of a vault of any other token is left as it is. When the registry holds a spot price for the pool (it is a
+ * price source), it also puts the new spot price from the pool account and both vault amounts; a `null` result keeps
+ * the old spot price. The pools whose amounts changed are noted to the [saver]. The refresh makes no new call.
+ *
  * Joining and leaving the indexed set ([onChange]) start a catch-up and forget the pool with its live accounts. The
- * indexed pools never write to the [dexagg.solana.indexer.store.IndexStore]: they only note token data to the [saver].
+ * indexed pools never write to the [dexagg.solana.indexer.store.IndexStore]: they only note token data and changed
+ * amounts to the [saver].
  *
  * The [readQueue] must be started before work is added. [start] reads the indexed pools of the registry at once (a
  * restart) and starts the schedule; [stop] ends it and adds no read after it.
@@ -134,6 +144,7 @@ class IndexedPools(
     private val fullReadTime: Duration,
     private val tickInterval: Duration = Duration.ofSeconds(1),
     private val liveSessions: LiveSessionSource = LiveSessionSource.NONE,
+    private val priceRunner: PriceRunner? = null,
 ) : IndexedSetListener,
     AutoCloseable {
     private val log = LoggerFactory.getLogger(IndexedPools::class.java)
@@ -350,7 +361,7 @@ class IndexedPools(
             // The pool account came from the stream message: its received time counts too (5.4).
             val readTime = minOf(receivedAt, answers.values.minOf { it.receivedAt })
             val result = buildPool(state, static, account, liveMap, buildClock, readTime)
-            applyBuild(state, product(static, account, slot, liveMap, readTime, result))
+            applyBuild(state, product(static, account, slot, liveMap, readTime, result, liveAccountsRead = true))
             finishChangeRead(state)
         }
     }
@@ -493,7 +504,7 @@ class IndexedPools(
                 val buildClock = answers.values.firstOrNull { it.clock != null }?.clock ?: answer.clock
                 val readTime = minOf(answer.receivedAt, answers.values.minOfOrNull { it.receivedAt } ?: answer.receivedAt)
                 val result = buildPool(state, static, account, liveMap, buildClock, readTime)
-                applyBuild(state, product(static, account, answer.contextSlot, liveMap, readTime, result))
+                applyBuild(state, product(static, account, answer.contextSlot, liveMap, readTime, result, liveAccountsRead = true))
                 endCatchUp(state)
             }
         }
@@ -651,7 +662,7 @@ class IndexedPools(
         val result = buildPool(plan.state, plan.static, plan.account, liveMap, plan.clock, readTime)
         applyBuild(
             plan.state,
-            product(plan.static, plan.account, plan.poolSlot, liveMap, readTime, result),
+            product(plan.static, plan.account, plan.poolSlot, liveMap, readTime, result, liveAccountsRead = true),
         )
     }
 
@@ -686,14 +697,15 @@ class IndexedPools(
         live: Map<Pubkey, SolanaAccount?>,
         readTime: Instant,
         result: BuildResult,
+        liveAccountsRead: Boolean = false,
     ): BuildProduct =
         when (result) {
             is BuildResult.Built -> {
-                BuildProduct(static, poolAccount, poolSlot, live, readTime, result.pool, null)
+                BuildProduct(static, poolAccount, poolSlot, live, readTime, result.pool, null, liveAccountsRead)
             }
 
             is BuildResult.Failed -> {
-                BuildProduct(static, poolAccount, poolSlot, live, readTime, null, result.reason)
+                BuildProduct(static, poolAccount, poolSlot, live, readTime, null, result.reason, liveAccountsRead)
             }
         }
 
@@ -727,7 +739,54 @@ class IndexedPools(
                 state.changeWaits = false
             }
         }
+        if (build.liveAccountsRead) recordRegistryData(state, build)
         if (warn != null) log.warn("The indexed pool {} cannot be built: {}", state.keys.address, warn)
+    }
+
+    /**
+     * Puts the vault amounts of one refresh and, for a price source, its new spot price into the registry (7.6
+     * "Registry data"). Only the vaults of tokens the balance reader reads are put; the others keep their amount. The
+     * spot price always uses both vault amounts read in this refresh, also for a token with no price.
+     */
+    private fun recordRegistryData(
+        state: PoolState,
+        build: BuildProduct,
+    ) {
+        val static = build.static ?: return
+        val poolAccount = build.poolAccount ?: return
+        val address = state.keys.address
+        val held = registry.get(address) ?: return
+        val readable = readableTokens()
+        val amountA = amountOf(build.liveAccounts[static.vaultA])
+        val amountB = amountOf(build.liveAccounts[static.vaultB])
+        var changed = false
+        if (static.mintA in readable && registry.updateVaultAmount(address, true, amountA, build.readTime)) {
+            changed = true
+        }
+        if (static.mintB in readable && registry.updateVaultAmount(address, false, amountB, build.readTime)) {
+            changed = true
+        }
+        if (held.spotPrice != null) {
+            // Both amounts come from this refresh's live accounts, also for a vault whose token has no price (7.6).
+            val amounts = (amountA ?: BigInteger.ZERO) to (amountB ?: BigInteger.ZERO)
+            val spot = state.adapter.spotPrice(static, poolAccount, amounts)
+            if (spot != null) registry.setSpotPrice(address, spot)
+        }
+        if (changed) saver.noteAmounts(listOf(address))
+    }
+
+    /** The amount of a token account: the `u64` at bytes 64 to 71, for both token programs (7.5). */
+    private fun amountOf(account: SolanaAccount?): BigInteger? {
+        if (account == null) return null
+        val data = account.data
+        if (data.size < AMOUNT_END) return null
+        return BigInteger(1, data.copyOfRange(AMOUNT_START, AMOUNT_END).reversedArray())
+    }
+
+    /** The tokens whose vaults the balance reader reads (7.5): every priced token, the anchors, and wrapped SOL. */
+    private fun readableTokens(): Set<Pubkey> {
+        val priced = priceRunner?.pricedTokens() ?: emptySet()
+        return priced + WRAPPED_SOL
     }
 
     private fun warnFailure(
@@ -950,6 +1009,8 @@ class IndexedPools(
         val readTime: Instant,
         val pool: SolanaPool?,
         val failure: String?,
+        /** True when this refresh read the live accounts (7.6 "Registry data"). */
+        val liveAccountsRead: Boolean,
     )
 
     private class GroupPlan(
@@ -993,6 +1054,13 @@ class IndexedPools(
 
         /** How many reads a change makes in all while its answer stays behind the change slot (7.6). */
         const val MAX_CHANGE_TRIES = 4
+
+        /** The amount of a token account is the `u64` at these bytes (7.5). */
+        const val AMOUNT_START = 64
+        const val AMOUNT_END = 72
+
+        /** Wrapped SOL: its vaults are always read (7.5). */
+        val WRAPPED_SOL: Pubkey = Pubkey.fromBase58("So11111111111111111111111111111111111111112")
 
         const val STOP_WAIT_SECONDS = 5L
     }
