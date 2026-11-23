@@ -13,6 +13,7 @@ dependencies {
     implementation(libs.slf4j.api)
 
     testImplementation(project(":test-support:fake-rpc"))
+    testImplementation(testFixtures(project(":core")))
     // ADR-018: Logback on the test classpath only, so the saver's log lines can be checked.
     testImplementation(libs.logback.classic)
 }
