@@ -185,12 +185,21 @@ class IndexedPools(
         require(!tickInterval.isNegative && !tickInterval.isZero) { "The tick interval must be above 0." }
     }
 
+    /**
+     * Reads the indexed pools of the registry into the view, without starting the schedule. The indexer calls it at a
+     * restart before the first snapshot (7.8 restart step 2), so that the saved pools are published at once.
+     */
+    @Synchronized
+    fun load() {
+        registry.forEach { pool -> if (pool.indexed) addState(pool) }
+    }
+
     /** Starts the part: it reads the indexed pools of the registry (a restart) and starts the schedule. Once. */
     @Synchronized
     fun start() {
         check(!started && !stopped) { "The indexed pools part was already started or stopped." }
         started = true
-        registry.forEach { pool -> if (pool.indexed) addState(pool) }
+        load()
         synchronized(passLock) { fullReadStartedAt = clock.instant() }
         val executor =
             Executors.newSingleThreadScheduledExecutor { task -> Thread(task, "indexed-pools").apply { isDaemon = true } }
