@@ -115,8 +115,22 @@ private class FailingScansRpc(
     failures: Int,
 ) : SolanaRpc by inner {
     val scanCalls = AtomicInteger()
-    val vaultScanCalls = AtomicInteger()
+
+    /**
+     * The number of scan calls that had been made when the first `getMultipleAccounts` call went out, or -1 while no
+     * such call went out. The balance first pass reads with `getMultipleAccounts`, so this tells whether the first
+     * pass started before the scan that worked (R2-1 of SOLANADEXA-71).
+     */
+    val scanCallsAtFirstRead = AtomicInteger(-1)
     private val failuresLeft = AtomicInteger(failures)
+
+    override fun getMultipleAccounts(
+        addresses: List<String>,
+        dataSlice: DataSlice?,
+    ): MultipleAccountsResult {
+        scanCallsAtFirstRead.compareAndSet(-1, scanCalls.get())
+        return inner.getMultipleAccounts(addresses, dataSlice)
+    }
 
     override fun getProgramAccounts(
         programId: String,
@@ -128,15 +142,58 @@ private class FailingScansRpc(
         if (failuresLeft.getAndDecrement() > 0) throw IllegalStateException("the fake scan failed")
         return inner.getProgramAccounts(programId, filters, dataSlice, consumer)
     }
+}
 
-    override fun getTokenAccountsByOwner(
-        owner: String,
-        mint: String,
+/**
+ * A fake server whose X vault gives the catch-up's live-account read a different amount than every other read of the
+ * same vault. So a test can tell the catch-up's amount from the "New price" read of the same X vault (7.5), which must
+ * not make it pass (R2-2 of SOLANADEXA-71).
+ *
+ * The catch-up's pool-account read is held back, so the "New price" read (queued at restart step 3) ends first: after
+ * it, only the catch-up can write the catch-up amount.
+ */
+private class CatchUpAmountRpc(
+    private val inner: SolanaRpc,
+    private val pool: Pubkey,
+    private val vaultA: Pubkey,
+    private val vaultB: Pubkey,
+    private val savedAmount: Long,
+    private val catchUpAmount: Long,
+    private val setAmount: (Pubkey, Long) -> Unit,
+) : SolanaRpc by inner {
+    override fun getMultipleAccounts(
+        addresses: List<String>,
         dataSlice: DataSlice?,
-        consumer: ScanConsumer,
-    ): Long {
-        vaultScanCalls.incrementAndGet()
-        return inner.getTokenAccountsByOwner(owner, mint, dataSlice, consumer)
+    ): MultipleAccountsResult {
+        val set = addresses.toSet()
+        val a = vaultA.toBase58()
+        val b = vaultB.toBase58()
+        val clock = RecordingRpc.CLOCK in set
+        when {
+            // The catch-up's live-account read is priority 2 (the Clock sysvar), with both vaults: only it gives the
+            // catch-up amount.
+            clock && a in set && b in set -> {
+                setAmount(vaultA, catchUpAmount)
+            }
+
+            // Every other read of the X vault ("New price" priority 3, sweep priority 5, no Clock) keeps the saved
+            // amount, so it can never make this test pass.
+            a in set -> {
+                setAmount(vaultA, savedAmount)
+                Thread.sleep(NEW_PRICE_DELAY_MILLIS)
+            }
+
+            // The catch-up's pool-account read: let the "New price" read go first.
+            clock && pool.toBase58() in set -> {
+                Thread.sleep(CATCH_UP_DELAY_MILLIS)
+            }
+        }
+        return inner.getMultipleAccounts(addresses, dataSlice)
+    }
+
+    private companion object {
+        const val NEW_PRICE_DELAY_MILLIS = 100L
+        const val CATCH_UP_DELAY_MILLIS = 500L
     }
 }
 
@@ -519,13 +576,28 @@ class IndexerIntegrationTest {
         )
         seedRestart(store, indexed, x, anchor, BigInteger.valueOf(111L), BigInteger.valueOf(20_000_000_000L), indexed = true)
 
-        val indexer = newIndexer(anchors = listOf(anchor), stream = FakeStream(), store = store)
+        // Only the catch-up's live-account read gives the X vault the 222; every other read gives the saved 111.
+        val guard =
+            CatchUpAmountRpc(
+                inner = recording,
+                pool = indexed.address,
+                vaultA = indexed.vaultA,
+                vaultB = indexed.vaultB,
+                savedAmount = 111L,
+                catchUpAmount = 222L,
+                setAmount = { vault, amount -> putVaultAmount(vault, amount) },
+            )
+        val indexer = newIndexer(anchors = listOf(anchor), stream = FakeStream(), store = store, rpc = guard)
         indexer.start()
         waitFor("the saved spot price is loaded") {
             indexer.registry.get(source.address)?.spotPrice == PriceFraction(BigInteger.ONE, BigInteger.ONE)
         }
+        // The saved amount is loaded first, so the 222 can only come from the catch-up.
+        waitFor("the saved X amount is loaded") {
+            indexer.registry.get(indexed.address)?.amountA == BigInteger.valueOf(111L)
+        }
         waitFor("the X vault amount from the catch-up") {
-            indexer.registry.get(indexed.address)?.amountA == BigInteger.valueOf(222L)
+            indexer.registry.get(indexed.address)?.amountA == BigInteger.valueOf(222L) && built(indexed.address)
         }
         assertTrue(indexer.priceRunner.pricedTokens().contains(x), "the price runner priced X before the catch-up")
     }
@@ -645,16 +717,32 @@ class IndexerIntegrationTest {
 
         waitFor("the first scan failed") { flaky.scanCalls.get() >= 1 }
         assertNull(store.state(IndexStateKeys.FIRST_INDEXING_ENDED_AT), "the mark waits for the retry")
-        assertEquals(0, flaky.vaultScanCalls.get(), "the first pass starts only after the scan worked")
+
+        // Step 3 starts only after the scan that worked (7.8 step 2): while no second scan went out, the first pass
+        // has neither ended nor sent a getMultipleAccounts read (R2-1 of SOLANADEXA-71). A first pass that starts
+        // before the retry fails here, not only in the snapshot wait below.
+        while (flaky.scanCalls.get() < 2) {
+            assertFalse(indexer.balanceReader.isFirstPassEnded, "the first pass starts only after the scan worked")
+            assertEquals(-1, flaky.scanCallsAtFirstRead.get(), "the first pass starts only after the scan worked")
+            Thread.sleep(2)
+        }
+        waitFor("the first pass read") { flaky.scanCallsAtFirstRead.get() >= 0 }
+        assertTrue(flaky.scanCallsAtFirstRead.get() >= 2, "the first pass starts only after the scan worked")
 
         // The retry finds the pool; the first indexing ends.
         waitFor("the first indexing ended") { marketStore.current().pools.isNotEmpty() }
         waitFor("the mark is saved") { store.state(IndexStateKeys.FIRST_INDEXING_ENDED_AT) != null }
         assertTrue(flaky.scanCalls.get() >= 2, "the failed DEX was scanned again")
 
-        // The pool of the first scan got no liquidity check: the first pass read its anchor vault only once.
-        val vaultCalls = recording.calls.filter { pool.vaultA.toBase58() in it.addresses }
-        assertEquals(1, vaultCalls.count { !it.hasClock }, "the first scan pool got no liquidity check")
+        // The pool of that DEX gets no liquidity check (7.3 step 4). The balance reader sends due checks only 5 s
+        // after start() (7.5), so the due state is watched past one send: a check becomes due and is removed again
+        // there when the rule is broken.
+        assertFalse(indexer.balanceReader.isCheckDue(pool.address), "the first scan pool got no liquidity check")
+        val until = System.nanoTime() + Duration.ofSeconds(6).toNanos()
+        while (System.nanoTime() < until) {
+            assertFalse(indexer.balanceReader.isCheckDue(pool.address), "the first scan pool got no liquidity check")
+            Thread.sleep(10)
+        }
     }
 
     @Test
