@@ -128,6 +128,26 @@ class PublisherTest {
     }
 
     @Test
+    fun `a pool rebuilt with a newer read time while the next change waits is published with that read time`() {
+        // R1-1: a busy pool builds again while its next change already waits, so the view holds a newer build with a
+        // newer read time. Only the slot part is dropped while a change waits (5.4): the data time follows the read
+        // time of the build, so it never stays behind (SOLANADEXA-11 AC 5).
+        val pool = pool(1, dataTime = start)
+        var readTime = start.plusSeconds(1)
+        views = listOf(builtView(pool, readTime))
+        publisher.publishNow()
+        assertEquals(readTime, publishedPool().dataTime)
+
+        repeat(19) {
+            readTime = readTime.plusSeconds(1)
+            clock.advance(Duration.ofSeconds(1))
+            views = listOf(builtView(pool, readTime, changeWaits = true))
+            publisher.publishNow()
+            assertEquals(readTime, publishedPool().dataTime, "the data time follows the read time of the build")
+        }
+    }
+
+    @Test
     fun `the 5-4 example a new session live after the read does not move the data time`() {
         // The pool was read at 10:00:00. S1 is live since 09:59:00 and its last slot came at 10:05:00.3.
         val pool = pool(1, dataTime = start)

@@ -58,7 +58,7 @@ class PublishedPool(
  * 1. takes the live sessions at the time of the [clock] from [stream] (`status(now)`, 4.7 rule 6);
  * 2. gives every indexed pool a data time (5.4): the later of its read time and the newest `Slot` received time of a
  *    live session whose `liveSince` is at or before that read time; while a change of the pool waits to be read, the
- *    pool keeps the data time it had;
+ *    slot part does not count, but the data time is still never older than the read time of the build;
  * 3. wraps each built `Pool` with that data time, or makes a saved pool from the registry data with a `null` data time
  *    ([IndexedPoolData.NoDataYet]);
  * 4. builds a [MarketSnapshot] from the indexed pools and their tokens and publishes it into [marketStore].
@@ -193,9 +193,10 @@ class Publisher(
     override fun close() = stop()
 
     /**
-     * The data time of one built pool by 5.4. A change that waits keeps the data time from the last snapshot; otherwise
-     * the data time is the later of the read time and the newest slot received time of a session live since at or
-     * before the read time. It never moves back (5.4 example).
+     * The data time of one built pool by 5.4. While a change waits, the slot part does not count, but the data time is
+     * never older than the read time of the build in the view: the later of that read time and the data time from the
+     * last snapshot. Otherwise the data time is the later of the read time and the newest slot received time of a
+     * session live since at or before the read time. It never moves back (5.4 example).
      */
     private fun dataTimeOf(
         poolId: PoolId,
@@ -204,7 +205,7 @@ class Publisher(
         sessions: List<LiveStreamSession>,
     ): Instant {
         val previous = lastDataTimes[poolId]
-        if (changeWaits) return previous ?: readTime
+        if (changeWaits) return if (previous != null && previous.isAfter(readTime)) previous else readTime
         val newestSlot =
             sessions
                 .asSequence()
