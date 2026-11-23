@@ -1,10 +1,14 @@
 package dexagg.solana.indexer.store
 
 import dexagg.solana.dex.keys.Pubkey
+import dexagg.solana.dex.pool.PriceFraction
 import java.math.BigInteger
 import java.time.Instant
 
-/** A saved pool: its keys, the last saved vault amounts, and whether it is indexed (architecture.md 7.10). */
+/**
+ * A saved pool: its keys, the last saved vault amounts and spot price, and whether it is indexed (architecture.md 7.10,
+ * ADR-024).
+ */
 data class StoredPool(
     val address: Pubkey,
     val dex: String,
@@ -16,6 +20,8 @@ data class StoredPool(
     val amountB: BigInteger? = null,
     val amountsReadAt: Instant? = null,
     val indexed: Boolean = false,
+    /** The spot price of a price source (6.4), or `null` (ADR-024). */
+    val spotPrice: PriceFraction? = null,
 )
 
 /** A saved token (architecture.md 7.10). */
@@ -27,12 +33,14 @@ data class StoredToken(
     val readAt: Instant,
 )
 
-/** New vault amounts of one pool, with the time they were read. */
+/** New vault amounts of one pool, with the time they were read, and its spot price (architecture.md 7.10, ADR-024). */
 data class AmountUpdate(
     val address: Pubkey,
     val amountA: BigInteger?,
     val amountB: BigInteger?,
-    val readAt: Instant,
+    val readAt: Instant?,
+    /** The spot price of a price source, or `null` (ADR-024). */
+    val spotPrice: PriceFraction? = null,
 )
 
 /** The keys of `index_state` (architecture.md 7.10). */
@@ -64,7 +72,7 @@ interface IndexStore {
     /** Deletes the pools with these addresses. */
     fun removePools(addresses: Collection<Pubkey>)
 
-    /** Updates the amounts and the read time of known pools, in batches. Unknown addresses are ignored. */
+    /** Updates the amounts, the read time, and the spot price of known pools, in batches. Unknown addresses are ignored. */
     fun saveAmounts(updates: Collection<AmountUpdate>)
 
     /** Sets the indexed flag of these pools. */

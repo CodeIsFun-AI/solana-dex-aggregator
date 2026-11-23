@@ -1,6 +1,7 @@
 package dexagg.app.store
 
 import dexagg.solana.dex.keys.Pubkey
+import dexagg.solana.dex.pool.PriceFraction
 import dexagg.solana.indexer.store.AmountUpdate
 import dexagg.solana.indexer.store.IndexStateKeys
 import dexagg.solana.indexer.store.StoredPool
@@ -101,6 +102,32 @@ class JdbcIndexStoreIntegrationTest {
         assertEquals(BigInteger.TEN, p.amountA)
         assertEquals(BigInteger.TWO, p.amountB)
         assertEquals(at, p.amountsReadAt)
+    }
+
+    @Test
+    fun `ADR-024 a spot price is saved and loaded exactly, also a 78-digit numerator`() {
+        val numerator = BigInteger("1" + "0".repeat(77))
+        val denominator = BigInteger("3")
+        store.savePools(
+            listOf(
+                pool(1).copy(amountsReadAt = at, spotPrice = PriceFraction(numerator, denominator)),
+                pool(2),
+            ),
+        )
+        val all = loaded().associateBy { it.address }
+        assertEquals(PriceFraction(numerator, denominator), all.getValue(key(1)).spotPrice)
+        assertNull(all.getValue(key(2)).spotPrice, "a pool with no spot price loads with none")
+    }
+
+    @Test
+    fun `ADR-024 saveAmounts writes a spot price with no amount change`() {
+        store.savePools(listOf(pool(1).copy(amountA = BigInteger.TEN, amountB = BigInteger.TWO, amountsReadAt = at)))
+        val spot = PriceFraction(BigInteger.TWO, BigInteger.valueOf(3))
+        store.saveAmounts(listOf(AmountUpdate(key(1), BigInteger.TEN, BigInteger.TWO, at, spot)))
+        val p = loaded().single()
+        assertEquals(spot, p.spotPrice)
+        assertEquals(BigInteger.TEN, p.amountA)
+        assertEquals(BigInteger.TWO, p.amountB)
     }
 
     @Test

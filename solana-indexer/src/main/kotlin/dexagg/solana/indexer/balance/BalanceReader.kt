@@ -551,6 +551,8 @@ class BalanceReader(
         val amounts = (pool.amountA ?: BigInteger.ZERO) to (pool.amountB ?: BigInteger.ZERO)
         val spot = adapter.spotPrice(static, solanaAccount, amounts) ?: return
         registry.setSpotPrice(pool.address, spot)
+        // A changed spot price is saved with the amounts (architecture.md 7.10, ADR-024).
+        saver.noteAmounts(listOf(pool.address))
     }
 
     private fun applyAmounts(

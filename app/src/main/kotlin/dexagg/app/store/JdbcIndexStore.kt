@@ -1,6 +1,7 @@
 package dexagg.app.store
 
 import dexagg.solana.dex.keys.Pubkey
+import dexagg.solana.dex.pool.PriceFraction
 import dexagg.solana.indexer.store.AmountUpdate
 import dexagg.solana.indexer.store.IndexStore
 import dexagg.solana.indexer.store.IndexStoreException
@@ -32,8 +33,8 @@ class JdbcIndexStore(
             // A cursor needs a transaction (auto-commit off). The consumer gets each row at once.
             transactions.executeWithoutResult {
                 streamingTemplate.query(
-                    "SELECT address, dex, mint_a, mint_b, vault_a, vault_b, amount_a, amount_b, amounts_read_at, indexed " +
-                        "FROM dexagg.pool",
+                    "SELECT address, dex, mint_a, mint_b, vault_a, vault_b, amount_a, amount_b, amounts_read_at, indexed, " +
+                        "spot_price_num, spot_price_den FROM dexagg.pool",
                 ) { rs ->
                     consumer(
                         StoredPool(
@@ -47,6 +48,7 @@ class JdbcIndexStore(
                             amountB = rs.getBigDecimal(8)?.toBigIntegerExact(),
                             amountsReadAt = rs.getTimestamp(9)?.toInstant(),
                             indexed = rs.getBoolean(10),
+                            spotPrice = spotPrice(rs.getBigDecimal(11), rs.getBigDecimal(12)),
                         ),
                     )
                 }
@@ -73,11 +75,12 @@ class JdbcIndexStore(
             pools.chunked(IndexStore.MAX_BATCH).forEach { chunk ->
                 jdbcTemplate.batchUpdate(
                     "INSERT INTO dexagg.pool (address, dex, mint_a, mint_b, vault_a, vault_b, amount_a, amount_b, " +
-                        "amounts_read_at, indexed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+                        "amounts_read_at, indexed, spot_price_num, spot_price_den) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
                         "ON CONFLICT (address) DO UPDATE SET dex = EXCLUDED.dex, mint_a = EXCLUDED.mint_a, " +
                         "mint_b = EXCLUDED.mint_b, vault_a = EXCLUDED.vault_a, vault_b = EXCLUDED.vault_b, " +
                         "amount_a = EXCLUDED.amount_a, amount_b = EXCLUDED.amount_b, " +
-                        "amounts_read_at = EXCLUDED.amounts_read_at, indexed = EXCLUDED.indexed",
+                        "amounts_read_at = EXCLUDED.amounts_read_at, indexed = EXCLUDED.indexed, " +
+                        "spot_price_num = EXCLUDED.spot_price_num, spot_price_den = EXCLUDED.spot_price_den",
                     chunk,
                     chunk.size,
                 ) { ps, p ->
@@ -91,6 +94,8 @@ class JdbcIndexStore(
                     ps.setBigDecimal(8, p.amountB?.toBigDecimal())
                     ps.setTimestamp(9, p.amountsReadAt?.let(Timestamp::from))
                     ps.setBoolean(10, p.indexed)
+                    ps.setBigDecimal(11, p.spotPrice?.numerator?.toBigDecimal())
+                    ps.setBigDecimal(12, p.spotPrice?.denominator?.toBigDecimal())
                 }
             }
         }
@@ -108,14 +113,17 @@ class JdbcIndexStore(
         guard("save amounts") {
             updates.chunked(IndexStore.MAX_BATCH).forEach { chunk ->
                 jdbcTemplate.batchUpdate(
-                    "UPDATE dexagg.pool SET amount_a = ?, amount_b = ?, amounts_read_at = ? WHERE address = ?",
+                    "UPDATE dexagg.pool SET amount_a = ?, amount_b = ?, amounts_read_at = ?, " +
+                        "spot_price_num = ?, spot_price_den = ? WHERE address = ?",
                     chunk,
                     chunk.size,
                 ) { ps, u ->
                     ps.setBigDecimal(1, u.amountA?.toBigDecimal())
                     ps.setBigDecimal(2, u.amountB?.toBigDecimal())
-                    ps.setTimestamp(3, Timestamp.from(u.readAt))
-                    ps.setString(4, u.address.toBase58())
+                    ps.setTimestamp(3, u.readAt?.let(Timestamp::from))
+                    ps.setBigDecimal(4, u.spotPrice?.numerator?.toBigDecimal())
+                    ps.setBigDecimal(5, u.spotPrice?.denominator?.toBigDecimal())
+                    ps.setString(6, u.address.toBase58())
                 }
             }
         }
@@ -184,6 +192,15 @@ class JdbcIndexStore(
         } catch (e: DataAccessException) {
             throw IndexStoreException("Database error: cannot $what.", e)
         }
+
+    /** The saved spot price of a pool: both columns, or `null` when the pool has none (ADR-024). */
+    private fun spotPrice(
+        numerator: java.math.BigDecimal?,
+        denominator: java.math.BigDecimal?,
+    ): PriceFraction? {
+        if (numerator == null || denominator == null) return null
+        return PriceFraction(numerator.toBigIntegerExact(), denominator.toBigIntegerExact())
+    }
 
     private companion object {
         const val FETCH_SIZE = 1_000

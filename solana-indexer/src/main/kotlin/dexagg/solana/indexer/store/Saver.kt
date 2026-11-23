@@ -254,7 +254,11 @@ class Saver(
         }
     }
 
-    /** Saves the current amounts and read time of every pool that waits. */
+    /**
+     * Saves the current amounts, read time, and spot price of every pool that waits (architecture.md 7.10 rule 3,
+     * ADR-024). A pool is written when its amounts were read or it has a spot price; both are taken from the registry
+     * as they are now.
+     */
     private fun writeAmounts() {
         val snapshot = synchronized(notesLock) { HashMap(amounts) }
         if (snapshot.isEmpty()) return
@@ -262,10 +266,10 @@ class Saver(
         val gone = ArrayList<Pubkey>()
         for (address in snapshot.keys) {
             val pool = registry.get(address)
-            if (pool == null || pool.amountsReadAt == null) {
+            if (pool == null || (pool.amountsReadAt == null && pool.spotPrice == null)) {
                 gone.add(address)
             } else {
-                updates.add(AmountUpdate(address, pool.amountA, pool.amountB, pool.amountsReadAt))
+                updates.add(AmountUpdate(address, pool.amountA, pool.amountB, pool.amountsReadAt, pool.spotPrice))
             }
         }
         dropUnchanged(amounts, gone, snapshot)

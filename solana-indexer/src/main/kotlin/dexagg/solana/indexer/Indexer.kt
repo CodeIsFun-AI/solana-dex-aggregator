@@ -78,6 +78,8 @@ class Indexer(
     private val marketStore: MarketStore,
     private val clock: Clock,
     private val settings: IndexerSettings,
+    /** How long the very first start waits before it scans a failed DEX again (7.8 step 2); fixed in code. */
+    private val discoveryRetryDelay: Duration = Duration.ofMinutes(1),
 ) : AutoCloseable {
     private val log = LoggerFactory.getLogger(Indexer::class.java)
 
@@ -143,6 +145,7 @@ class Indexer(
             clock = clock,
             discoveryInterval = settings.discoveryInterval,
             newPoolListener = NewPoolListener { pools -> if (forwardNewPools) balanceReader.onNewPools(pools) },
+            retryDelay = discoveryRetryDelay,
         )
 
     internal val publisher: Publisher =
@@ -251,7 +254,17 @@ class Indexer(
     private fun firstStart() {
         log.info("The first indexing started.")
         stream.start()
-        discovery.runRound()
+        // Step 2: a DEX whose scan failed is scanned again every discoveryRetryDelay until it works (7.8 step 2, 7.3).
+        var scans = discovery.runRound()
+        while (!stopped && scans.failedDexes.isNotEmpty()) {
+            log.info(
+                "The first discovery scan waits {}; it is tried again in {}.",
+                scans.failedDexes.joinToString(),
+                discoveryRetryDelay,
+            )
+            if (!pause(discoveryRetryDelay)) return
+            scans = discovery.retryFailed()
+        }
         if (stopped) return
         balanceReader.runFirstPass()
         if (stopped) return
@@ -302,6 +315,17 @@ class Indexer(
         balanceReader.start()
         // Step 5: discovery only when its interval is due (the discovery part decides).
         discovery.start()
+    }
+
+    /** Waits [delay], or less when the indexer is stopped. Returns false when it was stopped. */
+    private fun pause(delay: Duration): Boolean {
+        try {
+            Thread.sleep(delay.toMillis())
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return false
+        }
+        return !stopped
     }
 
     /** Waits until every indexed pool is built or has failed (7.8 very first start step 5). */

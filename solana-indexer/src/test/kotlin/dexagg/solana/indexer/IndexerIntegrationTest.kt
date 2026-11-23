@@ -30,6 +30,7 @@ import dexagg.solana.rpc.MultipleAccountsResult
 import dexagg.solana.rpc.PoolChangeStream
 import dexagg.solana.rpc.ProgramSubscription
 import dexagg.solana.rpc.RpcProviderKind
+import dexagg.solana.rpc.ScanConsumer
 import dexagg.solana.rpc.SolanaRpc
 import dexagg.solana.rpc.SolanaRpcClient
 import dexagg.solana.rpc.StreamEvent
@@ -52,6 +53,7 @@ import java.time.ZoneOffset
 import java.util.Random
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
@@ -101,6 +103,40 @@ private class RecordingRpc(
 
     companion object {
         const val CLOCK = "SysvarC1ock11111111111111111111111111111111"
+    }
+}
+
+/**
+ * An RPC whose first [failures] scan calls fail, and that counts scan and first-pass calls (architecture.md 7.8
+ * step 2, R1-2 of SOLANADEXA-71).
+ */
+private class FailingScansRpc(
+    private val inner: SolanaRpc,
+    failures: Int,
+) : SolanaRpc by inner {
+    val scanCalls = AtomicInteger()
+    val vaultScanCalls = AtomicInteger()
+    private val failuresLeft = AtomicInteger(failures)
+
+    override fun getProgramAccounts(
+        programId: String,
+        filters: List<AccountFilter>,
+        dataSlice: DataSlice?,
+        consumer: ScanConsumer,
+    ): Long {
+        scanCalls.incrementAndGet()
+        if (failuresLeft.getAndDecrement() > 0) throw IllegalStateException("the fake scan failed")
+        return inner.getProgramAccounts(programId, filters, dataSlice, consumer)
+    }
+
+    override fun getTokenAccountsByOwner(
+        owner: String,
+        mint: String,
+        dataSlice: DataSlice?,
+        consumer: ScanConsumer,
+    ): Long {
+        vaultScanCalls.incrementAndGet()
+        return inner.getTokenAccountsByOwner(owner, mint, dataSlice, consumer)
     }
 }
 
@@ -469,22 +505,257 @@ class IndexerIntegrationTest {
         putVaultAmount(indexed.vaultA, 222L)
         putVaultAmount(indexed.vaultB, 20_000_000_000L)
         putPoolAccount(indexed, marker = 1)
-        // The source pool gives X its price: 2,000 USD of the anchor token and a known spot price.
+        // The source pool's spot price comes from the saved data (ADR-024): the test sets nothing in the registry.
         val store = restartStore()
-        seedRestart(store, source, anchor, x, BigInteger.valueOf(2_000_000_000L), null, indexed = false)
+        seedRestart(
+            store,
+            source,
+            anchor,
+            x,
+            BigInteger.valueOf(2_000_000_000L),
+            null,
+            indexed = false,
+            spotPrice = PriceFraction(BigInteger.ONE, BigInteger.ONE),
+        )
         seedRestart(store, indexed, x, anchor, BigInteger.valueOf(111L), BigInteger.valueOf(20_000_000_000L), indexed = true)
 
         val indexer = newIndexer(anchors = listOf(anchor), stream = FakeStream(), store = store)
-        // The spot price of a source pool is not saved (7.10); a running source has it, so the restart test gives it.
-        indexer.registry.add(PoolKeys(source.address, adapter.dexName, anchor, x, source.vaultA, source.vaultB))
-        indexer.registry.setAmounts(source.address, BigInteger.valueOf(2_000_000_000L), null, now)
-        indexer.registry.setSpotPrice(source.address, PriceFraction(BigInteger.ONE, BigInteger.ONE))
-
         indexer.start()
+        waitFor("the saved spot price is loaded") {
+            indexer.registry.get(source.address)?.spotPrice == PriceFraction(BigInteger.ONE, BigInteger.ONE)
+        }
         waitFor("the X vault amount from the catch-up") {
             indexer.registry.get(indexed.address)?.amountA == BigInteger.valueOf(222L)
         }
         assertTrue(indexer.priceRunner.pricedTokens().contains(x), "the price runner priced X before the catch-up")
+    }
+
+    @Test
+    fun `R1-1 of SOLANADEXA-71 a restart keeps a saved indexed pool whose value comes only from wrapped SOL`() {
+        val anchor = mint(6)
+        val sol = Pubkey.fromBase58("So11111111111111111111111111111111111111112")
+        putMintAccount(sol, 9)
+        val token = mint(9, "TOK")
+        val source = newPool(anchor, sol)
+        val indexed = newPool(sol, token)
+        // The source pool is anchor/SOL; its saved spot price makes one SOL worth 100 USD.
+        putVaultAmount(source.vaultA, 2_000_000_000L)
+        putVaultAmount(source.vaultB, 1_000_000_000L)
+        putPoolAccount(source, marker = 1)
+        // The indexed pool holds 1,000 SOL (100,000 USD) and a token with no price.
+        putVaultAmount(indexed.vaultA, 1_000_000_000_000L)
+        putVaultAmount(indexed.vaultB, 0)
+        putPoolAccount(indexed, marker = 1)
+
+        val store = restartStore()
+        seedRestart(
+            store,
+            source,
+            anchor,
+            sol,
+            BigInteger.valueOf(2_000_000_000L),
+            BigInteger.valueOf(1_000_000_000L),
+            indexed = false,
+            spotPrice = PriceFraction(BigInteger.TEN, BigInteger.ONE),
+        )
+        seedRestart(store, indexed, sol, token, BigInteger.valueOf(1_000_000_000_000L), null, indexed = true)
+
+        val indexer = newIndexer(anchors = listOf(anchor), stream = FakeStream(), store = store)
+        indexer.start()
+
+        // Step 3 prices SOL from the saved spot price, so the pool stays in the indexed set.
+        waitFor("the first snapshot after the restart") { marketStore.current().pools.isNotEmpty() }
+        assertTrue(indexer.registry.get(indexed.address)!!.indexed, "the pool stays indexed after step 3")
+        val snapshot = marketStore.current()
+        assertNotNull(
+            snapshot.pools.find { it.id.address == indexed.address.toBase58() },
+            "the saved pool is in the snapshot",
+        )
+        assertNotNull(
+            snapshot.token(dexagg.core.market.TokenId("solana", sol.toBase58())),
+            "the tokens of the pool are found",
+        )
+        assertNotNull(
+            snapshot.token(dexagg.core.market.TokenId("solana", token.toBase58())),
+            "the tokens of the pool are found",
+        )
+
+        // It gets its catch-up, and the store still says it is indexed.
+        waitFor("the catch-up builds the pool") { built(indexed.address) }
+        assertNotNull(
+            marketStore.current().pools.find { it.id.address == indexed.address.toBase58() },
+            "the pool is in the snapshot after its catch-up too",
+        )
+        assertTrue(indexer.saver.flush())
+        assertTrue(store.storedPool(indexed.address)!!.indexed, "indexed = false is never saved for it")
+    }
+
+    @Test
+    fun `SOLANADEXA-11 AC 3 a restart with a new full read time reads the indexed pool again in that time`() {
+        val anchor = mint(6)
+        val token = mint(9)
+        val pool = newPool(anchor, token)
+        putVaultAmount(pool.vaultA, 20_000_000_000L)
+        putVaultAmount(pool.vaultB, 10)
+        putPoolAccount(pool, marker = 1)
+        val store = restartStore()
+        seedRestart(store, pool, anchor, token, BigInteger.valueOf(20_000_000_000L), BigInteger.TEN, indexed = true)
+
+        val indexer =
+            newIndexer(
+                anchors = listOf(anchor),
+                stream = FakeStream(),
+                store = store,
+                fullReadTime = Duration.ofSeconds(2),
+            )
+        indexer.start()
+        waitFor("the catch-up") { built(pool.address) }
+        recording.calls.clear()
+
+        // The new full read time is 2 s: after 2 s the pool account is read again (the default 20 min would not).
+        clock.advance(Duration.ofSeconds(2))
+        indexer.indexedPools.tick()
+        waitFor("the full read of the pool") {
+            recording.calls.any { pool.address.toBase58() in it.addresses }
+        }
+    }
+
+    // ---- The very first start with a failed discovery scan (7.8 step 2, R1-2) ----
+
+    @Test
+    fun `R1-2 of SOLANADEXA-71 the first start waits for a failed DEX scan and the first scan pools get no check`() {
+        val anchor = mint(6)
+        val token = mint(9)
+        val pool = newPool(anchor, token)
+        putVaultAmount(pool.vaultA, 20_000_000_000L)
+        putVaultAmount(pool.vaultB, 0)
+        putPoolAccount(pool, marker = 1)
+
+        val store = RecordingStore()
+        val flaky = FailingScansRpc(recording, failures = 1)
+        val indexer =
+            newIndexer(
+                anchors = listOf(anchor),
+                stream = FakeStream(),
+                store = store,
+                rpc = flaky,
+                discoveryRetryDelay = Duration.ofMillis(500),
+            )
+        indexer.start()
+
+        waitFor("the first scan failed") { flaky.scanCalls.get() >= 1 }
+        assertNull(store.state(IndexStateKeys.FIRST_INDEXING_ENDED_AT), "the mark waits for the retry")
+        assertEquals(0, flaky.vaultScanCalls.get(), "the first pass starts only after the scan worked")
+
+        // The retry finds the pool; the first indexing ends.
+        waitFor("the first indexing ended") { marketStore.current().pools.isNotEmpty() }
+        waitFor("the mark is saved") { store.state(IndexStateKeys.FIRST_INDEXING_ENDED_AT) != null }
+        assertTrue(flaky.scanCalls.get() >= 2, "the failed DEX was scanned again")
+
+        // The pool of the first scan got no liquidity check: the first pass read its anchor vault only once.
+        val vaultCalls = recording.calls.filter { pool.vaultA.toBase58() in it.addresses }
+        assertEquals(1, vaultCalls.count { !it.hasClock }, "the first scan pool got no liquidity check")
+    }
+
+    @Test
+    fun `R1-2 of SOLANADEXA-71 stop during the wait of the first start ends it at once and notes no mark`() {
+        val anchor = mint(6)
+        val token = mint(9)
+        val pool = newPool(anchor, token)
+        putPoolAccount(pool, marker = 1)
+        val store = RecordingStore()
+        val always = FailingScansRpc(recording, failures = Int.MAX_VALUE)
+        val indexer =
+            newIndexer(
+                anchors = listOf(anchor),
+                stream = FakeStream(),
+                store = store,
+                rpc = always,
+                discoveryRetryDelay = Duration.ofSeconds(30),
+            )
+        indexer.start()
+        waitFor("the first scan failed") { always.scanCalls.get() >= 1 }
+
+        val started = System.nanoTime()
+        indexer.stop()
+        val took = Duration.ofNanos(System.nanoTime() - started)
+        assertTrue(took < Duration.ofSeconds(5), "stop ends the wait at once: $took")
+        assertNull(store.state(IndexStateKeys.FIRST_INDEXING_ENDED_AT), "no mark is noted")
+    }
+
+    // ---- Saved spot prices (7.10, ADR-024) ----
+
+    @Test
+    fun `ADR-024 a stream change of a price source saves its new spot price with no amount change`() {
+        val anchor = mint(6)
+        val token = mint(9)
+        val source = newPool(anchor, token)
+        putVaultAmount(source.vaultA, 2_000_000_000L)
+        putVaultAmount(source.vaultB, 1_000_000_000L)
+        putPoolAccount(source, marker = 1)
+        val store = restartStore()
+        seedRestart(
+            store,
+            source,
+            anchor,
+            token,
+            BigInteger.valueOf(2_000_000_000L),
+            BigInteger.valueOf(1_000_000_000L),
+            indexed = false,
+            spotPrice = PriceFraction(BigInteger.ONE, BigInteger.ONE),
+        )
+
+        val indexer = newIndexer(anchors = listOf(anchor), stream = FakeStream(), store = store)
+        indexer.start()
+        waitFor("the restart loaded the pool") { indexer.registry.get(source.address) != null }
+        val changed = PriceFraction(BigInteger.ONE, BigInteger.TWO)
+        adapter.spotPriceOf = { _, _ -> changed }
+        server.slot = 2_000
+        indexer.onStreamEvent(
+            StreamEvent.AccountChanged(
+                "fake",
+                adapter.programId.toBase58(),
+                source.address.toBase58(),
+                2_000,
+                changedAccount(source, marker = 2),
+                clock.instant(),
+            ),
+        )
+        waitFor("the new spot price") { indexer.registry.get(source.address)?.spotPrice == changed }
+        assertTrue(indexer.saver.flush())
+        assertEquals(changed, store.storedPool(source.address)?.spotPrice, "the spot price is saved")
+        assertEquals(BigInteger.valueOf(2_000_000_000L), store.storedPool(source.address)?.amountA, "the amount did not change")
+    }
+
+    @Test
+    fun `ADR-024 a refresh of an indexed pool saves a changed spot price also when no amount changed`() {
+        val anchor = mint(6)
+        val token = mint(9)
+        val pool = newPool(anchor, token)
+        putVaultAmount(pool.vaultA, 20_000_000_000L)
+        putVaultAmount(pool.vaultB, 10)
+        putPoolAccount(pool, marker = 1)
+        val store = restartStore()
+        seedRestart(
+            store,
+            pool,
+            anchor,
+            token,
+            BigInteger.valueOf(20_000_000_000L),
+            BigInteger.TEN,
+            indexed = true,
+            spotPrice = PriceFraction(BigInteger.ONE, BigInteger.ONE),
+        )
+        val changed = PriceFraction(BigInteger.valueOf(3), BigInteger.ONE)
+        adapter.spotPriceOf = { _, _ -> changed }
+
+        val indexer = newIndexer(anchors = listOf(anchor), stream = FakeStream(), store = store)
+        indexer.start()
+        waitFor("the catch-up refresh") { built(pool.address) }
+        waitFor("the changed spot price") { indexer.registry.get(pool.address)?.spotPrice == changed }
+        assertTrue(indexer.saver.flush())
+        assertEquals(changed, store.storedPool(pool.address)?.spotPrice, "the spot price is saved")
+        assertEquals(BigInteger.valueOf(20_000_000_000L), store.storedPool(pool.address)?.amountA, "the amount did not change")
     }
 
     @Test
@@ -518,7 +789,17 @@ class IndexerIntegrationTest {
                 clock.instant(),
             ),
         )
-        assertEquals(0, recording.calls.size, "a pool that left the set gets no more change reads")
+        // A change read goes out only after the read queue's fill wait (up to 200 ms): look at the log for a longer
+        // time, so that the test fails when a change read of the pool that left is added. A liquidity check of the pool
+        // is allowed: only an indexed pool has change reads, and those hold the Clock sysvar.
+        val until = System.nanoTime() + Duration.ofSeconds(1).toNanos()
+        while (System.nanoTime() < until) {
+            assertTrue(
+                recording.calls.none { it.hasClock && pool.vaultA.toBase58() in it.addresses },
+                "a pool that left the set gets no more change reads: ${recording.calls}",
+            )
+            Thread.sleep(10)
+        }
     }
 
     // ---- The first snapshot after a restart ----
@@ -681,11 +962,14 @@ class IndexerIntegrationTest {
         stream: PoolChangeStream,
         store: IndexStore = RecordingStore(),
         liquidityLimitUsd: BigDecimal = BigDecimal("10000"),
+        rpc: SolanaRpc = recording,
+        fullReadTime: Duration = Duration.ofMinutes(20),
+        discoveryRetryDelay: Duration = Duration.ofMinutes(1),
     ): Indexer {
         val created =
             Indexer(
                 store = store,
-                rpc = recording,
+                rpc = rpc,
                 stream = stream,
                 adapters = listOf<DexAdapter>(adapter),
                 marketStore = marketStore,
@@ -694,13 +978,14 @@ class IndexerIntegrationTest {
                     IndexerSettings(
                         anchorMints = anchors,
                         liquidityLimitUsd = liquidityLimitUsd,
-                        fullReadTime = Duration.ofMinutes(20),
+                        fullReadTime = fullReadTime,
                         discoveryInterval = Duration.ofHours(6),
                         registrySweepTime = Duration.ofHours(24),
                         priceInterval = Duration.ofSeconds(60),
                         publishInterval = Duration.ofSeconds(1),
                         readConcurrency = 6,
                     ),
+                discoveryRetryDelay = discoveryRetryDelay,
             )
         indexerRef = created
         indexer = created
@@ -772,10 +1057,25 @@ class IndexerIntegrationTest {
         amountB: BigInteger?,
         indexed: Boolean,
         saveTokenB: Boolean = true,
+        spotPrice: PriceFraction? = null,
     ) {
         store.failWrites = false
         store.savePools(
-            listOf(StoredPool(pool.address, adapter.dexName, mintA, mintB, pool.vaultA, pool.vaultB, amountA, amountB, now, indexed)),
+            listOf(
+                StoredPool(
+                    pool.address,
+                    adapter.dexName,
+                    mintA,
+                    mintB,
+                    pool.vaultA,
+                    pool.vaultB,
+                    amountA,
+                    amountB,
+                    now,
+                    indexed,
+                    spotPrice,
+                ),
+            ),
         )
         store.saveTokens(
             listOf(StoredToken(mintA, dexagg.solana.dex.keys.ProgramIds.SPL_TOKEN, decimalsOf(mintA), symbolOf(mintA), now)),
@@ -807,20 +1107,7 @@ class IndexerIntegrationTest {
         symbol: String? = null,
     ): Pubkey {
         val mint = key()
-        val data = ByteArray(82)
-        data[44] = decimals.toByte()
-        data[45] = 1
-        server.putAccount(
-            FakeAccount(
-                mint.toBase58(),
-                dexagg.solana.dex.keys.ProgramIds.SPL_TOKEN
-                    .toBase58(),
-                1,
-                false,
-                data,
-            ),
-        )
-        mintDecimals[mint] = decimals
+        putMintAccount(mint, decimals)
         if (symbol != null) {
             mintSymbols[mint] = symbol
             val metadata = MetaplexMetadata.metadataAddress(mint)
@@ -836,6 +1123,27 @@ class IndexerIntegrationTest {
             )
         }
         return mint
+    }
+
+    /** A mint account of the fake server, with [decimals]; its token data is used by [seedRestart]. */
+    private fun putMintAccount(
+        mint: Pubkey,
+        decimals: Int,
+    ) {
+        val data = ByteArray(82)
+        data[44] = decimals.toByte()
+        data[45] = 1
+        server.putAccount(
+            FakeAccount(
+                mint.toBase58(),
+                dexagg.solana.dex.keys.ProgramIds.SPL_TOKEN
+                    .toBase58(),
+                1,
+                false,
+                data,
+            ),
+        )
+        mintDecimals[mint] = decimals
     }
 
     private fun metadataData(

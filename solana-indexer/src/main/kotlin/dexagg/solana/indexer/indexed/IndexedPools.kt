@@ -779,7 +779,12 @@ class IndexedPools(
             // Both amounts come from this refresh's live accounts, also for a vault whose token has no price (7.6).
             val amounts = (amountA ?: BigInteger.ZERO) to (amountB ?: BigInteger.ZERO)
             val spot = state.adapter.spotPrice(static, poolAccount, amounts)
-            if (spot != null) registry.setSpotPrice(address, spot)
+            // A null result keeps the old spot price; a changed one is noted to the saver also when no amount changed
+            // (7.10, ADR-024).
+            if (spot != null && spot != held.spotPrice) {
+                registry.setSpotPrice(address, spot)
+                changed = true
+            }
         }
         if (changed) saver.noteAmounts(listOf(address))
     }

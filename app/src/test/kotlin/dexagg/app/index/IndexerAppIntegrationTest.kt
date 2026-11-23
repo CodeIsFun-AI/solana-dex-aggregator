@@ -14,6 +14,7 @@ import dexagg.solana.indexer.read.CLOCK_SYSVAR_ADDRESS
 import dexagg.testsupport.fakerpc.FakeAccount
 import dexagg.testsupport.fakerpc.FakeRpcMode
 import dexagg.testsupport.fakerpc.FakeRpcServer
+import dexagg.testsupport.fakerpc.StreamMode
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
@@ -165,7 +166,9 @@ class IndexerAppIntegrationTest {
     fun `SOLANADEXA-10 AC 3 one free provider is down and quotes keep working with fresh data`() {
         val down = FakeRpcServer.start()
         try {
+            // The free provider is down on HTTP and on its stream (the criterion says "HTTP and stream").
             down.mode = FakeRpcMode.DOWN
+            down.streamMode = StreamMode.CLOSED
             down.slot = 1_000
             val anchor = mint(6, "ANC")
             val token = mint(9, "TKN")
@@ -173,10 +176,21 @@ class IndexerAppIntegrationTest {
             putVaultAmount(pool.vaultA, 20_000_000_000L)
             putVaultAmount(pool.vaultB, 0)
             putPoolAccount(pool, marker = 5_000_000)
+            // The stream of the free provider that works keeps the pool fresh after its read time is older than the
+            // freshness limit.
+            server.setSlotTicks(50)
 
-            start(anchor, provider("free-a", "FREE", down), provider("free-b", "FREE", server))
+            start(
+                anchor,
+                provider("free-a", "FREE", down),
+                provider("free-b", "FREE", server),
+                freshnessLimit = "1s",
+                publishInterval = "100ms",
+                streamSilenceLimit = "1s",
+            )
             await("the token is found") { tokens("ANC").size == 1 }
-            assertEquals(200, quote(anchor, token).status, "quotes keep working")
+            await("the first quote works") { quote(anchor, token).status == 200 }
+            keepQuoting(anchor, token, Duration.ofSeconds(3))
 
             val stats = mapper.readTree(get("/api/v1/rpc-providers/stats").body)
             val byName = stats.get("providers").values().associateBy { it.get("name").stringValue() }
@@ -189,24 +203,41 @@ class IndexerAppIntegrationTest {
 
     @Test
     fun `SOLANADEXA-10 AC 4 all free providers are down and quotes work through the paid one`() {
-        val free = FakeRpcServer.start()
+        val freeA = FakeRpcServer.start()
+        val freeB = FakeRpcServer.start()
         try {
-            free.mode = FakeRpcMode.DOWN
+            for (free in listOf(freeA, freeB)) {
+                free.mode = FakeRpcMode.DOWN
+                free.streamMode = StreamMode.CLOSED
+                free.slot = 1_000
+            }
             val anchor = mint(6, "ANC")
             val token = mint(9, "TKN")
             val pool = newPool(anchor, token)
             putVaultAmount(pool.vaultA, 20_000_000_000L)
             putVaultAmount(pool.vaultB, 0)
             putPoolAccount(pool, marker = 5_000_000)
+            // The paid provider's stream keeps the pool fresh (ADR-010, 4.7 rule 3).
+            server.setSlotTicks(50)
 
-            start(anchor, provider("free-a", "FREE", free), provider("paid", "PAID", server))
+            start(
+                anchor,
+                provider("free-a", "FREE", freeA),
+                provider("free-b", "FREE", freeB),
+                provider("paid", "PAID", server),
+                freshnessLimit = "1s",
+                publishInterval = "100ms",
+                streamSilenceLimit = "1s",
+            )
             await("the token is found") { tokens("ANC").size == 1 }
-            assertEquals(200, quote(anchor, token).status, "quotes work through the paid provider")
+            await("the first quote works") { quote(anchor, token).status == 200 }
+            keepQuoting(anchor, token, Duration.ofSeconds(3))
             val stats = mapper.readTree(get("/api/v1/rpc-providers/stats").body)
             val paid = stats.get("providers").values().first { it.get("name").stringValue() == "paid" }
             assertTrue(paid.get("requests").longValue() > 0)
         } finally {
-            free.stop()
+            freeA.stop()
+            freeB.stop()
         }
     }
 
@@ -255,6 +286,29 @@ class IndexerAppIntegrationTest {
         await("the pool leaves the snapshot") { tokens("ANC").isEmpty() }
     }
 
+    @Test
+    fun `SOLANADEXA-11 AC 3 a restart applies a new freshness limit`() {
+        val anchor = mint(6, "ANC")
+        val token = mint(9, "TKN")
+        val pool = newPool(anchor, token)
+        putVaultAmount(pool.vaultA, 20_000_000_000L)
+        putVaultAmount(pool.vaultB, 0)
+        putPoolAccount(pool, marker = 5_000_000)
+
+        val first = start(anchor, provider("free-1", "FREE", server))
+        await("the first indexing ended") { tokens("ANC").size == 1 }
+        assertEquals(200, quote(anchor, token).status)
+        first.close()
+        app = null
+
+        // The new limit is 1 s where the first start used 60 s. No slot message arrives (no slot ticks), so the data of
+        // the pool gets older than the new limit after its catch-up.
+        start(anchor, provider("free-1", "FREE", server), freshnessLimit = "1s")
+        await("the saved token is found at once") { tokens("ANC").size == 1 }
+        await("the catch-up builds the pool") { quote(anchor, token).status == 200 }
+        await("the quote follows the new freshness limit") { quoteError(anchor, token) == "DATA_TOO_OLD" }
+    }
+
     // ---- Helpers ----
 
     private class Provider(
@@ -273,6 +327,9 @@ class IndexerAppIntegrationTest {
     private fun start(
         anchor: Pubkey,
         vararg providers: Provider,
+        freshnessLimit: String = "60s",
+        publishInterval: String = "1s",
+        streamSilenceLimit: String = "2s",
         extra: String? = null,
     ): ConfigurableApplicationContext {
         val args =
@@ -281,7 +338,9 @@ class IndexerAppIntegrationTest {
                 add("--spring.datasource.url=${postgres.jdbcUrl}")
                 add("--spring.datasource.username=${postgres.username}")
                 add("--spring.datasource.password=${postgres.password}")
-                add("--dexagg.indexing.freshness-limit=60s")
+                add("--dexagg.indexing.freshness-limit=$freshnessLimit")
+                add("--dexagg.indexing.publish-interval=$publishInterval")
+                add("--dexagg.rpc.stream-silence-limit=$streamSilenceLimit")
                 add("--dexagg.indexing.discovery-interval=6h")
                 add("--dexagg.rpc.probe-interval=200ms")
                 add("--dexagg.pricing.usd-anchor-mints[0]=${anchor.toBase58()}")
@@ -289,6 +348,7 @@ class IndexerAppIntegrationTest {
                     add("--dexagg.rpc.providers[$index].name=${provider.name}")
                     add("--dexagg.rpc.providers[$index].kind=${provider.kind}")
                     add("--dexagg.rpc.providers[$index].url=${provider.server.url}")
+                    add("--dexagg.rpc.providers[$index].ws-url=${provider.server.wsUrl}")
                 }
                 extra?.let { add(it) }
             }.toTypedArray()
@@ -339,6 +399,23 @@ class IndexerAppIntegrationTest {
             .get("error")
             .get("code")
             .stringValue()
+    }
+
+    /**
+     * Quotes every 50 ms for [time], and requires every quote to work: the data stays fresh for longer than the
+     * freshness limit of the test.
+     */
+    private fun keepQuoting(
+        input: Pubkey,
+        output: Pubkey,
+        time: Duration,
+    ) {
+        val until = System.nanoTime() + time.toNanos()
+        while (System.nanoTime() < until) {
+            val response = quote(input, output)
+            assertEquals(200, response.status, "quotes keep working with fresh data: ${response.body}")
+            Thread.sleep(50)
+        }
     }
 
     private class Fixture(
