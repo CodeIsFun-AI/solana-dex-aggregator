@@ -745,7 +745,8 @@ class IndexedPools(
 
     /**
      * Puts the vault amounts of one refresh and, for a price source, its new spot price into the registry (7.6
-     * "Registry data"). Only the vaults of tokens the balance reader reads are touched; the others keep their amount.
+     * "Registry data"). Only the vaults of tokens the balance reader reads are put; the others keep their amount. The
+     * spot price always uses both vault amounts read in this refresh, also for a token with no price.
      */
     private fun recordRegistryData(
         state: PoolState,
@@ -756,20 +757,17 @@ class IndexedPools(
         val address = state.keys.address
         val held = registry.get(address) ?: return
         val readable = readableTokens()
-        var amountA = held.amountA
-        var amountB = held.amountB
+        val amountA = amountOf(build.liveAccounts[static.vaultA])
+        val amountB = amountOf(build.liveAccounts[static.vaultB])
         var changed = false
-        if (static.mintA in readable) {
-            val amount = amountOf(build.liveAccounts[static.vaultA])
-            if (registry.updateVaultAmount(address, true, amount, build.readTime)) changed = true
-            amountA = amount
+        if (static.mintA in readable && registry.updateVaultAmount(address, true, amountA, build.readTime)) {
+            changed = true
         }
-        if (static.mintB in readable) {
-            val amount = amountOf(build.liveAccounts[static.vaultB])
-            if (registry.updateVaultAmount(address, false, amount, build.readTime)) changed = true
-            amountB = amount
+        if (static.mintB in readable && registry.updateVaultAmount(address, false, amountB, build.readTime)) {
+            changed = true
         }
         if (held.spotPrice != null) {
+            // Both amounts come from this refresh's live accounts, also for a vault whose token has no price (7.6).
             val amounts = (amountA ?: BigInteger.ZERO) to (amountB ?: BigInteger.ZERO)
             val spot = state.adapter.spotPrice(static, poolAccount, amounts)
             if (spot != null) registry.setSpotPrice(address, spot)

@@ -958,6 +958,31 @@ class IndexedPoolsIntegrationTest {
     }
 
     @Test
+    fun `a price source's spot price uses the vault amounts of this refresh also for a token with no price`() {
+        val mintA = mint(6)
+        val mintB = mint(6)
+        newIndexedPools(anchors = setOf(mintA))
+        val source = addPool(mintA = mintA, mintB = mintB)
+        registry.setSpotPrice(source.address, PriceFraction(BigInteger.ONE, BigInteger.ONE))
+        // An old registry amount for the unpriced token, as an earlier balance read may have left.
+        registry.setAmounts(source.address, null, BigInteger.valueOf(5), now.minusSeconds(60))
+        adapter.spotPriceOf = { _, amounts -> PriceFraction(amounts.second, amounts.first) }
+        putVaultAmount(source.vaultA, 1_000)
+        putVaultAmount(source.vaultB, 50)
+
+        join(source)
+        waitFor("the catch-up puts the spot price") {
+            registry.get(source.address)?.spotPrice ==
+                PriceFraction(BigInteger.valueOf(50), BigInteger.valueOf(1_000))
+        }
+        assertEquals(
+            BigInteger.valueOf(5),
+            registry.get(source.address)?.amountB,
+            "the amount of the unpriced vault is still not put by this refresh",
+        )
+    }
+
+    @Test
     fun `a refresh whose build fails still puts its amounts`() {
         val mintA = mint(6)
         val mintB = mint(6)
