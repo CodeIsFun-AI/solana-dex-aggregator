@@ -27,6 +27,10 @@ dexagg:
     price-interval: 2s
     discovery-interval: 10m
     registry-sweep-time: 10m
+  jupiter:
+    # QA's own fake Jupiter on this port, inside `acceptance-tests/` (technical-standards.md 10).
+    # Never the real Jupiter API: no key, and the comparison calls this fake only (CN-12).
+    base-url: http://localhost:8091
 
 # A throwaway database: the acceptance run starts empty, so every run is a very first start.
 # QA overrides these values on the command line, for example

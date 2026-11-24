@@ -34,6 +34,33 @@ class StartFailureIntegrationTest {
     }
 
     @Test
+    fun `a bad Jupiter base-url stops the start and its message names the key without the key`(output: CapturedOutput) {
+        start(
+            "--dexagg.rpc.providers[0].name=free-1",
+            "--dexagg.rpc.providers[0].kind=FREE",
+            "--dexagg.rpc.providers[0].url=https://free-1.example",
+            "--dexagg.jupiter.base-url=ftp://api.jup.ag/?api-key=SECRET-KEY-123",
+        )
+        assertTrue("APPLICATION FAILED TO START" in output.out, output.out)
+        assertTrue("dexagg.jupiter.base-url" in output.out, output.out)
+        assertFalse("SECRET-KEY-123" in output.all, output.all)
+    }
+
+    @Test
+    fun `a bad Jupiter taker stops the start and its message never shows the key`(output: CapturedOutput) {
+        start(
+            "--dexagg.rpc.providers[0].name=free-1",
+            "--dexagg.rpc.providers[0].kind=FREE",
+            "--dexagg.rpc.providers[0].url=https://free-1.example",
+            "--dexagg.jupiter.taker=not-a-mint",
+            "--dexagg.jupiter.api-key=SECRET-KEY-123",
+        )
+        assertTrue("APPLICATION FAILED TO START" in output.out, output.out)
+        assertTrue("dexagg.jupiter.taker" in output.out, output.out)
+        assertFalse("SECRET-KEY-123" in output.all, output.all)
+    }
+
+    @Test
     fun `a bad provider url stops the start, the message names the key and never shows the url`(output: CapturedOutput) {
         start(
             "--dexagg.rpc.providers[0].name=free-1",

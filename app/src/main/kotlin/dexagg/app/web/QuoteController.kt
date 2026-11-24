@@ -1,12 +1,8 @@
 package dexagg.app.web
 
 import com.fasterxml.jackson.annotation.JsonPropertyOrder
-import dexagg.core.market.MarketSnapshot
-import dexagg.core.market.Token
-import dexagg.core.market.TokenId
 import dexagg.core.quote.QuoteOutcome
 import dexagg.core.quote.QuoteService
-import dexagg.core.search.RouteHop
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RequestMapping
@@ -44,44 +40,12 @@ class QuoteController(
             QuoteOutcome.NoRouteFound -> ApiErrorCode.NO_ROUTE_FOUND.toResponse()
             QuoteOutcome.DataTooOld -> ApiErrorCode.DATA_TOO_OLD.toResponse()
             QuoteOutcome.NotEnoughLiquidity -> ApiErrorCode.NOT_ENOUGH_LIQUIDITY.toResponse()
-            is QuoteOutcome.Found -> ResponseEntity.ok(outcome.toResponse())
+            is QuoteOutcome.Found -> ResponseEntity.ok(outcome.toQuoteResponse())
         }
     }
 
     /** The amount text of 8.3: 1 to 30 digits `0-9`. `null` when the text is missing or has another form. */
     private fun parseAmount(text: String?): BigInteger? = if (text != null && AMOUNT_TEXT.matches(text)) BigInteger(text) else null
-
-    private fun QuoteOutcome.Found.toResponse(): QuoteResponse {
-        val input = snapshot.tokenOrFail(route.hops.first().tokenIn)
-        val output = snapshot.tokenOrFail(route.hops.last().tokenOut)
-        return QuoteResponse(
-            inputToken = input.toTokenResponse(),
-            outputToken = output.toTokenResponse(),
-            inAmount = route.amountIn.toString(),
-            outAmount = route.amountOut.toString(),
-            dataAgeMs = route.dataAge.toMillis(),
-            route = route.hops.map { it.toResponse(snapshot) },
-        )
-    }
-
-    private fun RouteHop.toResponse(snapshot: MarketSnapshot): QuoteRouteHopResponse =
-        QuoteRouteHopResponse(
-            dex = pool.dex,
-            pool = pool.id.address,
-            input = snapshot.tokenOrFail(tokenIn).toTokenResponse(),
-            output = snapshot.tokenOrFail(tokenOut).toTokenResponse(),
-            inAmount = amountIn.toString(),
-            outAmount = amountOut.toString(),
-        )
-
-    /**
-     * A token of the quoted route must be in the snapshot the quote came from. A missing one is a bug,
-     * so it goes up as an unexpected error (`INTERNAL_ERROR`).
-     */
-    private fun MarketSnapshot.tokenOrFail(id: TokenId): Token =
-        token(id) ?: throw IllegalStateException("Token $id is in the quoted route but not in the market snapshot.")
-
-    private fun Token.toTokenResponse(): TokenResponse = TokenResponse(mint = id.address, symbol = symbol, decimals = decimals)
 
     private companion object {
         val AMOUNT_TEXT = Regex("[0-9]{1,30}")

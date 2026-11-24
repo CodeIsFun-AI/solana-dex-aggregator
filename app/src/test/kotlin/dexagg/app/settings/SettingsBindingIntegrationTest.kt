@@ -132,6 +132,28 @@ class SettingsBindingIntegrationTest {
     }
 
     @Test
+    fun `the Jupiter settings bind from application yaml and from a property`() {
+        runner.withPropertyValues(*oneProvider).run { context ->
+            assertNull(context.startupFailure)
+            assertEquals("https://api.jup.ag", context.getBean(JupiterProperties::class.java).baseUrl)
+            assertEquals(JupiterProperties(), context.getBean(JupiterProperties::class.java))
+        }
+        runner
+            .withPropertyValues(
+                *oneProvider,
+                "dexagg.jupiter.base-url=http://localhost:8091",
+                "dexagg.jupiter.api-key=local-key",
+                "dexagg.jupiter.taker=So11111111111111111111111111111111111111112",
+            ).run { context ->
+                assertNull(context.startupFailure)
+                val jupiter = context.getBean(JupiterProperties::class.java)
+                assertEquals("http://localhost:8091", jupiter.baseUrl)
+                assertEquals("local-key", jupiter.apiKey)
+                assertEquals("So11111111111111111111111111111111111111112", jupiter.taker)
+            }
+    }
+
+    @Test
     fun `the start fails when no provider is set`() {
         runner.run { context ->
             assertSettingsFailure(context.startupFailure, "dexagg.rpc.providers", "provider list is empty")
@@ -164,6 +186,11 @@ class SettingsBindingIntegrationTest {
             "dexagg.routing.hop-limit            | 0                    | dexagg.routing.hop-limit",
             "dexagg.pricing.usd-anchor-mints[1]  | not-a-mint           | dexagg.pricing.usd-anchor-mints[1]",
             "dexagg.pricing.usd-anchor-mints[1]  | 1111111111111111111111111111111 | dexagg.pricing.usd-anchor-mints[1]",
+            "dexagg.jupiter.base-url            | ftp://api.jup.ag     | dexagg.jupiter.base-url",
+            "dexagg.jupiter.base-url            | not an address       | dexagg.jupiter.base-url",
+            "dexagg.jupiter.base-url            | https:///no-host     | dexagg.jupiter.base-url",
+            "dexagg.jupiter.taker               | not-a-mint           | dexagg.jupiter.taker",
+            "dexagg.jupiter.taker               | ''                   | dexagg.jupiter.taker",
         ],
     )
     fun `each check of architecture 3_2 stops the start and names the key`(

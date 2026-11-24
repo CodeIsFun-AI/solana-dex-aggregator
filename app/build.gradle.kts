@@ -8,6 +8,7 @@ dependencies {
     implementation(project(":solana-rpc"))
     implementation(project(":solana-dex"))
     implementation(project(":solana-indexer"))
+    implementation(project(":jupiter"))
     implementation(libs.spring.boot.starter.webmvc)
     implementation(libs.spring.boot.starter.jdbc)
     implementation(libs.spring.boot.starter.flyway)
@@ -22,6 +23,10 @@ dependencies {
     testImplementation(libs.testcontainers.postgresql)
     testImplementation(project(":test-support:fake-rpc"))
     testImplementation(testFixtures(project(":solana-indexer")))
+    // Jupiter is faked with WireMock in the comparison tests; no test calls the real API (technical standards 8).
+    testImplementation(libs.wiremock.standalone)
+    // ADR-018: Logback on the test classpath only, to check that a comparison writes no log line (CN-12).
+    testImplementation(libs.logback.classic)
 }
 
 tasks.bootRun {
