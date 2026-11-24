@@ -37,6 +37,8 @@ class PoolProvider(
  *   Each provider is tried at most once per call.
  * * A failure marks the provider down; a refusal (JSON-RPC code -32602) does not. Both go on to the next provider.
  * * When no provider is left, the call fails with [NoProviderAvailableException].
+ * * When the calling thread is interrupted during a try, the call ends at once with that provider's [RpcException],
+ *   not with [NoProviderAvailableException], and no provider changes state.
  * * After [start], a probe thread sends one `getSlot` to each down provider every [probeInterval]; a provider that
  *   answers is up again.
  *
@@ -122,7 +124,7 @@ class RpcProviderPool(
         require(addresses.size <= SolanaRpc.MAX_MULTIPLE_ACCOUNTS) {
             "getMultipleAccounts takes at most ${SolanaRpc.MAX_MULTIPLE_ACCOUNTS} addresses, not ${addresses.size}."
         }
-        return call("getMultipleAccounts", skip = { it.maxAccounts < addresses.size }) { it.getMultipleAccounts(addresses, dataSlice) }
+        return call("getMultipleAccounts", addressCount = addresses.size) { it.getMultipleAccounts(addresses, dataSlice) }
     }
 
     override fun getProgramAccounts(
@@ -153,15 +155,25 @@ class RpcProviderPool(
     }
 
     /**
-     * Runs [action] on providers by rule 3 until one succeeds. Providers for which [skip] is true are treated as
-     * tried, and get no request.
+     * Runs [action] on providers by rule 3 until one succeeds.
+     *
+     * [addressCount] is the number of addresses of a `getMultipleAccounts` call; when it is set, a provider whose
+     * `max-accounts` is below it is treated as tried, gets no request, and is kept for the failure message.
      */
     private fun <T> call(
         method: String,
-        skip: (PoolProvider) -> Boolean = { false },
+        addressCount: Int? = null,
         action: (SolanaRpc) -> T,
     ): T {
-        val tried = BooleanArray(entries.size) { skip(entries[it].provider) }
+        val tried = BooleanArray(entries.size)
+        val skipped = mutableListOf<MaxAccountsSkip>()
+        entries.forEachIndexed { index, entry ->
+            val maxAccounts = entry.provider.maxAccounts
+            if (addressCount != null && maxAccounts < addressCount) {
+                tried[index] = true
+                skipped += MaxAccountsSkip(entry.provider.name, maxAccounts)
+            }
+        }
         val errors = mutableListOf<RpcException>()
         var index = firstChoice(tried)
         while (index != null) {
@@ -181,7 +193,7 @@ class RpcProviderPool(
             }
             index = nextChoice(index, tried)
         }
-        throw NoProviderAvailableException(method, errors.toList())
+        throw NoProviderAvailableException(method, errors.toList(), skipped, addressCount ?: 0)
     }
 
     /** The first try: the next up free provider in turn (the turn moves on once per call). */
