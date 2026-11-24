@@ -251,7 +251,10 @@ class Qa061StreamPoolFailoverIntegrationTest {
         sendSlot(f1)
         sendSlot(f2)
         waitFor("F1 and F2 live") { liveNames() == setOf("F1", "F2") }
-        assertEquals(0, paid.connections(), "the paid provider has a connection while two free sessions are live")
+        // The paid session opens at start, while no free session is live yet (4.7 rule 3, PD-41). Its close never
+        // waits (4.5), so the fake counts its connection for a short time after the product closes it. Wait for
+        // the count with a time limit instead of checking it once (technical-standards.md 8).
+        waitFor("the paid connection is closed") { paid.connections() == 0 }
         assertTrue(live().none { it.providerName == "P" }, "the paid session is listed while free sessions are live")
 
         // Both free streams close: the paid session opens and becomes live.
