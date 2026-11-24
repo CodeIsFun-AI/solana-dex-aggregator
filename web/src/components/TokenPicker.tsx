@@ -1,6 +1,7 @@
 // The token picker (architecture.md 9.2, F-03).
 import { useRef, useState, type FormEvent } from 'react'
 import { searchTokens, type Token } from '../api/tokens'
+import { tokenName } from '../lib/tokenName'
 
 const NO_MATCH_TEXT = 'No matching tokens.'
 const LOAD_FAILED_TEXT = 'Tokens could not be loaded.'
@@ -10,11 +11,6 @@ export interface TokenPickerProps {
   label: string
   /** Called with the token (mint, symbol, decimals) when the user clicks a result. */
   onPick: (token: Token) => void
-}
-
-/** The symbol, or the mint when the symbol is empty (PD-13). */
-function nameOf(token: Token): string {
-  return token.symbol === '' ? token.mint : token.symbol
 }
 
 /** Search by symbol or address, list the results, and let the user pick one. */
@@ -84,7 +80,7 @@ export function TokenPicker({ label, onPick }: TokenPickerProps) {
       )}
       {picked !== null && (
         <p data-testid="picked-token">
-          Picked: {nameOf(picked)}
+          Picked: {tokenName(picked)}
           {picked.symbol !== '' && ` ${picked.mint}`}
         </p>
       )}

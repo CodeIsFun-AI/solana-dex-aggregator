@@ -40,14 +40,20 @@ describe('App shell (architecture.md 9.1, PD-28)', () => {
     expect(links.map((link) => link.getAttribute('href'))).toEqual(['/', '/compare', '/stats'])
   })
 
-  it.each([
-    ['/', 'Quote'],
-    ['/compare', 'Jupiter comparison'],
-  ])('shows on %s the link bar and only the heading "%s"', (path, heading) => {
-    openAt(path)
+  it('shows on /compare the link bar and only the heading "Jupiter comparison"', () => {
+    openAt('/compare')
     expect(linkBar()).toBeInTheDocument()
-    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual([heading])
-    expect(screen.getByRole('main')).toHaveTextContent(new RegExp(`^${heading}$`))
+    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Jupiter comparison'])
+    expect(screen.getByRole('main')).toHaveTextContent(/^Jupiter comparison$/)
+  })
+
+  it('shows on / the link bar, the heading "Quote", and the quote page', () => {
+    openAt('/')
+    expect(linkBar()).toBeInTheDocument()
+    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Quote'])
+    expect(screen.getByLabelText('Input token')).toBeInTheDocument()
+    expect(screen.getByLabelText('Output token')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Get quote' })).toBeDisabled()
   })
 
   it('shows on /stats the link bar, the heading "Provider statistics", and the statistics page', async () => {
