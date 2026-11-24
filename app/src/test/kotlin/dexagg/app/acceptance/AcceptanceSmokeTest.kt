@@ -43,6 +43,7 @@ fun main() {
     var postgres: PostgreSQLContainer? = null
     var service: Process? = null
     val log = Files.createTempFile("acceptance-smoke", ".log")
+    var failed = false
     try {
         for ((port, wsPort) in fakePorts) {
             servers += FakeRpcServer.start(snapshot, port, wsPort)
@@ -98,19 +99,25 @@ fun main() {
         println("The pools above the limit are indexed and the pool below the limit is not.")
         println("ACCEPTANCE SMOKE TEST PASSED")
     } catch (e: Exception) {
+        failed = true
         println("ACCEPTANCE SMOKE TEST FAILED: ${e.message}")
+        e.printStackTrace()
         println("---- service log (last 80 lines) ----")
         runCatching { Files.readAllLines(log).takeLast(80).forEach(::println) }
-        exitProcess(1)
     } finally {
         service?.let {
             it.destroy()
-            if (!it.waitFor(10, TimeUnit.SECONDS)) it.destroyForcibly()
+            if (!it.waitFor(10, TimeUnit.SECONDS)) {
+                it.destroyForcibly()
+                it.waitFor(10, TimeUnit.SECONDS)
+            }
         }
         servers.forEach { it.stop() }
         postgres?.stop()
         Files.deleteIfExists(log)
     }
+    // Leave the JVM only after the cleanup above ran: a failed test must not leave the service or the fakes behind.
+    if (failed) exitProcess(1)
 }
 
 /** The boot jar of `app`, built by the Gradle task that runs this main. */

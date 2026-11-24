@@ -49,8 +49,15 @@ curl 'http://localhost:8080/api/v1/quote?inputMint=So111111111111111111111111111
 ```
 
 `query=USDC` returns two tokens with the same symbol (the real USDC and the second one in the fixtures).
-`query=EGO` returns the token whose price is unknown; `query=USELESS` returns nothing, because its pool is below
-the 10,000 USD limit.
+`query=USELESS` returns nothing, because its pool is below the 10,000 USD limit. `query=PYUSD` returns the token
+with a transfer fee; the fee values are in `fixtures/README.md`, and a quote whose output is PYUSD loses 1 % of the
+output to the fee. `query=SOL` finds nothing, because the SOL mint has no metadata account in the fixtures: its
+symbol is empty, so use the SOL mint address instead.
+
+EGO has no price only while the first indexed set is computed: the first pass does not read its vault, so at that
+moment the EGO side counts 0 USD. A few seconds later the catch-up read has its vault, and the next price round
+(every 2 s) gives EGO a price from the SOL/EGO pool. USELESS is the only token in the fixtures that never gets a
+price, and it is not indexed, because its only pool is below the 10,000 USD limit.
 
 ## The smoke test
 
