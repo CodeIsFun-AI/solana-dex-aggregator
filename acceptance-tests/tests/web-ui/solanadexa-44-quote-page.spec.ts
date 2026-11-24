@@ -220,6 +220,33 @@ function amountOf(url: URL): string | null {
   return url.searchParams.get('amount')
 }
 
+/** The visible names of the three boxes (PD-43, SOLANADEXA-14 AC 11). */
+const VISIBLE_NAMES = ['Input token', 'Output token', 'Amount'] as const
+
+/**
+ * Every name of AC 11 is visible text next to its box, before it, and the box is
+ * found by that same name (the visible text is the box's accessible name). The
+ * name is a text element of its own, not placeholder text inside the box.
+ */
+async function expectThreeVisibleNames(page: Page): Promise<void> {
+  for (const name of VISIBLE_NAMES) {
+    const box = page.getByRole('textbox', { name, exact: true })
+    await expect(box).toHaveCount(1)
+    await expect(box).toBeVisible()
+    await expect(box).toHaveAccessibleName(name)
+
+    const label = page.getByText(name, { exact: true })
+    await expect(label).toHaveCount(1)
+    await expect(label).toBeVisible()
+    expect(await label.evaluate((element) => element.tagName)).toBe('LABEL')
+    const before = await label.evaluate(
+      (element, boxElement) => Boolean(element.compareDocumentPosition(boxElement as Node) & Node.DOCUMENT_POSITION_FOLLOWING),
+      await box.elementHandle(),
+    )
+    expect(before, `the visible name "${name}" comes before its box`).toBe(true)
+  }
+}
+
 // ------------------------------------------------------------------- the page
 
 test.describe('SOLANADEXA-44 quote page from the outside', () => {
@@ -248,6 +275,44 @@ test.describe('SOLANADEXA-44 quote page from the outside', () => {
     expect(api.tokenQueries).toEqual(['SOL', USDC.mint])
     await expect(inputPicker(page).getByTestId('picked-token')).toHaveText(`Picked: ${pickedText(SOL)}`)
     await expect(outputPicker(page).getByTestId('picked-token')).toHaveText(`Picked: ${pickedText(USDC)}`)
+  })
+
+  // ---------------------------------------- the visible names (AC 11, PD-43)
+
+  test('Q-114-1 SOLANADEXA-14 AC 11: the three boxes show their visible names before any search or pick', async ({ page }) => {
+    const api = new FakeApi()
+    await openQuotePage(page, api)
+    await expectThreeVisibleNames(page)
+    expect(api.tokenQueries).toHaveLength(0)
+  })
+
+  test('Q-114-2 SOLANADEXA-14 AC 11: the three visible names stay after both tokens are picked', async ({ page }) => {
+    const api = new FakeApi()
+    await openQuotePage(page, api)
+    await expectThreeVisibleNames(page)
+    await pickBoth(page, api)
+    await expectThreeVisibleNames(page)
+  })
+
+  test('Q-114-3 SOLANADEXA-14 AC 11, 9.2: each picker keeps its visible name with results, after an error, and after a failed search', async ({ page }) => {
+    const api = new FakeApi()
+    await openQuotePage(page, api)
+    for (const label of ['Input token', 'Output token'] as const) {
+      api.nextTokens(tokensAnswer(USDC, BONK))
+      await search(page, label, 'USDC')
+      await expect(pickerOf(page, label).getByRole('listitem')).toHaveCount(2)
+      await expectThreeVisibleNames(page)
+
+      api.nextTokens(errorAnswer(404, 'TOKEN_NOT_FOUND', TOKEN_NOT_FOUND_MESSAGE))
+      await search(page, label, 'missing')
+      await expect(pickerOf(page, label).getByText(TOKEN_NOT_FOUND_MESSAGE, { exact: true })).toBeVisible()
+      await expectThreeVisibleNames(page)
+
+      api.nextTokens('network-failure')
+      await search(page, label, 'USDC')
+      await expect(pickerOf(page, label).getByText(TOKENS_NOT_LOADED, { exact: true })).toBeVisible()
+      await expectThreeVisibleNames(page)
+    }
   })
 
   // ------------------------------------------------ the token picker, both pickers
