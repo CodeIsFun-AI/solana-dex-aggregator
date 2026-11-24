@@ -180,6 +180,66 @@ class StreamPoolIntegrationTest {
         }
     }
 
+    /**
+     * SOLANADEXA-11 AC 10, the start case (PD-41): at each start the paid stream is used until the first free
+     * stream is live. The pool opens the paid session together with the starting free sessions, uses it while no
+     * free session is live, and closes it as soon as the first free session is live (architecture.md 4.7 rule 3).
+     *
+     * This test does not depend on timing: F1 and F2 cannot become live before the test sends their first slot
+     * (4.6), so the paid session surely connects and becomes live first. The fake sends the answer to a
+     * subscription before any notification of it on the same connection (4.4), so the slot that the test sends to
+     * F1 reaches it after its confirmations.
+     */
+    @Test
+    fun `F-11 AC 10 (PD-41) at start the paid session runs with the free sessions and closes when the first is live`() {
+        // Only P has slot ticks: F1 and F2 confirm their subscriptions but send no slot, so they cannot become
+        // live until the test sends one (architecture.md 4.6).
+        ticksOn(paid)
+        val pool = newPool(providers = listOf(f1, f2, paid))
+        LogCapture.of(StreamPool::class.java).use { logs ->
+            pool.start()
+
+            // P is live while F1 and F2 keep their connections open, each with its two subscriptions confirmed.
+            await("P is live and F1 and F2 confirmed their subscriptions") {
+                liveNames() == listOf("P") &&
+                    listOf(f1, f2).all {
+                        it.server.streamSubscriptionCount("slotSubscribe") == 1 &&
+                            it.server.streamSubscriptionCount("programSubscribe") == 1
+                    }
+            }
+            assertEquals(listOf("P"), liveNames())
+
+            // The paid session was opened together with the starting free sessions, not because of a loss: both
+            // free sessions have an open connection, and the one INFO line of rule 7 is there with no lost line.
+            listOf(f1, f2).forEach {
+                assertEquals(1, it.server.streamConnectionCount(), "the starting free session of ${it.name} is not open")
+            }
+            await("the paid session opened line at start") { paidOpenedLines(logs) == 1 }
+            assertTrue(logs.texts.none { it.contains("lost") }, "a lost line came before any free session was live: ${logs.texts}")
+
+            // The paid stream is used: an account change from P reaches the listener.
+            putAccount(paid, 200)
+            val change = nextAccountChange()
+            assertEquals(accountAddress, change.address)
+            assertEquals("P", change.providerName)
+
+            // The first slot on F1 makes it live, so the paid session is closed. F2 is still not live, and the
+            // first live free session is enough.
+            f1.server.slot = nextSlot.getAndIncrement()
+            await("the paid connection is closed") { paid.server.streamConnectionCount() == 0 }
+            await("only F1 is live") { liveNames() == listOf("F1") }
+            await("the paid session closed line") {
+                logs.texts.count { it.contains("'P'") && it.contains("paid stream session is closed") } == 1
+            }
+
+            // F2 is live too; after the probe interval the paid session stays closed and no second one opens.
+            f2.server.slot = nextSlot.getAndIncrement()
+            advanceClock(probeInterval, keepLive = listOf(f1, f2))
+            assertEquals(0, paid.server.streamConnectionCount(), "the paid connection came back while free sessions are live")
+            assertEquals(1, paidOpenedLines(logs), "a second paid session was opened: ${logs.texts}")
+        }
+    }
+
     @Test
     fun `PD-21 never more than two free sessions and a third takes the place of a lost one`() {
         ticksOn(f1, f2, f3)
