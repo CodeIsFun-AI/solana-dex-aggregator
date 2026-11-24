@@ -1,5 +1,9 @@
 package dexagg.solana.indexer.publish
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import dexagg.core.market.ConstantProductTestPool
 import dexagg.core.market.Freshness
 import dexagg.core.market.MarketSnapshot
@@ -21,7 +25,9 @@ import dexagg.solana.rpc.LiveStreamSession
 import dexagg.solana.rpc.PoolChangeStream
 import dexagg.solana.rpc.RpcProviderKind
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import java.math.BigInteger
 import java.time.Clock
 import java.time.Duration
@@ -35,8 +41,9 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * Tests of the publisher (SOLANADEXA-70, architecture.md 5.4, 7.7, ADR-012): the data time rule with live and quiet
- * streams, the saved pools and build failures, the wrapper that passes quotes, and the publish time of 10,000 pools.
+ * Tests of the publisher (SOLANADEXA-70, SOLANADEXA-108, architecture.md 5.4, 7.7, ADR-012): the data time rule with
+ * live and quiet streams, the saved pools and build failures, the wrapper that passes quotes, the log level of a
+ * missing token, and the publish time of 10,000 pools.
  */
 class PublisherTest {
     private val start = Instant.parse("2026-11-23T10:00:00Z")
@@ -57,9 +64,25 @@ class PublisherTest {
             publishInterval = Duration.ofSeconds(1),
         )
 
+    // ADR-018: the log lines of the publisher, at DEBUG too, so the tests can check their levels.
+    private val logger = LoggerFactory.getLogger(Publisher::class.java) as Logger
+    private val logs = ListAppender<ILoggingEvent>()
+    private var oldLevel: Level? = null
+
+    @BeforeEach
+    fun captureLogs() {
+        oldLevel = logger.level
+        logger.level = Level.DEBUG
+        logs.start()
+        logger.addAppender(logs)
+    }
+
     @AfterEach
     fun tearDown() {
         publisher.stop()
+        logger.detachAppender(logs)
+        logs.stop()
+        logger.level = oldLevel
     }
 
     // ---- The data time rule ----
@@ -214,6 +237,105 @@ class PublisherTest {
         assertEquals(start.plusSeconds(3), published.dataTime)
     }
 
+    // ---- A token that is not known yet ----
+
+    @Test
+    fun `a built pool with a missing token is left out and logs one WARN line per token`() {
+        // SOLANADEXA-108, 7.7 "Token data": a built pool always has the mint data of both tokens, so a missing one
+        // is a defect. The pool is left out, and the token gets one WARN line, once over several publishes.
+        val knownMint = mintToken(1_000)
+        val missingMint = key(900_001)
+        val built = poolWith(1, knownMint, missingMint, dataTime = start)
+        views = listOf(builtView(built, start))
+
+        repeat(3) { publisher.publishNow() }
+
+        assertTrue(store.current().pools.isEmpty(), "a built pool with a missing token is left out of the snapshot")
+        assertTrue(store.current().tokens.isEmpty(), "5.3: the known token has no published pool, so it is left out too")
+        val warns = logs.list.filter { it.level == Level.WARN }
+        assertEquals(1, warns.size, "one WARN line per token, once over several publishes")
+        assertTrue(
+            warns.single().formattedMessage.contains(missingMint.toBase58()),
+            "the WARN line names the missing token",
+        )
+    }
+
+    @Test
+    fun `a saved pool with a missing token is left out and logs only a DEBUG line`() {
+        // SOLANADEXA-108, 7.7 "Token data": a pool with no build yet may wait for its token data, for example until
+        // its catch-up reads the mints. That is expected, so the log line is DEBUG, and no WARN line is written.
+        val knownMint = mintToken(1_001)
+        val missingMint = key(900_002)
+        val savedAddress = key(3)
+        registry.add(PoolKeys(savedAddress, "Raydium CLMM", knownMint, missingMint, key(32), key(33)))
+        views = listOf(IndexedPoolView(savedAddress, IndexedPoolData.NoDataYet, false))
+
+        repeat(3) { publisher.publishNow() }
+
+        assertTrue(store.current().pools.isEmpty(), "a saved pool with a missing token is left out of the snapshot")
+        assertTrue(store.current().tokens.isEmpty(), "5.3: the known token has no published pool, so it is left out too")
+        assertTrue(logs.list.none { it.level == Level.WARN }, "a pool with no build yet logs no WARN line")
+        val debugs = logs.list.filter { it.level == Level.DEBUG }
+        assertTrue(debugs.isNotEmpty(), "a pool with no build yet logs a DEBUG line")
+        assertTrue(
+            debugs.all { it.formattedMessage.contains(missingMint.toBase58()) },
+            "the DEBUG line names the missing token",
+        )
+    }
+
+    @Test
+    fun `a token missing first for a saved pool and then for a built pool gives the WARN line`() {
+        // SOLANADEXA-108, 7.7 "Token data": the DEBUG line of a pool with no build yet is counted apart from the WARN
+        // line of a built pool, so the later built pool still gets its WARN line for the same token.
+        val knownMint = mintToken(1_002)
+        val missingMint = key(900_003)
+        val address = key(4)
+        registry.add(PoolKeys(address, "Orca Whirlpools", knownMint, missingMint, key(34), key(35)))
+        views = listOf(IndexedPoolView(address, IndexedPoolData.NoDataYet, false))
+        publisher.publishNow()
+        assertTrue(logs.list.none { it.level == Level.WARN }, "the saved pool logs no WARN line")
+        assertEquals(1, logs.list.count { it.level == Level.DEBUG }, "the saved pool logs its DEBUG line")
+
+        val built = poolWith(4, knownMint, missingMint, dataTime = start)
+        views = listOf(builtView(built, start))
+        publisher.publishNow()
+
+        val warns = logs.list.filter { it.level == Level.WARN }
+        assertEquals(1, warns.size, "the built pool gives the WARN line although the token was logged at DEBUG before")
+        assertTrue(warns.single().formattedMessage.contains(missingMint.toBase58()))
+        assertEquals(1, logs.list.count { it.level == Level.DEBUG }, "the DEBUG line is not written again")
+    }
+
+    @Test
+    fun `a pool left out for a missing token is in the next snapshot once the token data is there`() {
+        // SOLANADEXA-108, 7.7 "Token data": a saved pool and a built pool are left out while a token is missing, and
+        // both are in the next snapshot after the read that gives the token data.
+        val savedMintA = key(900_010)
+        val savedMintB = key(900_011)
+        val savedAddress = key(5)
+        registry.add(PoolKeys(savedAddress, "Raydium AMM v4", savedMintA, savedMintB, key(36), key(37)))
+        views = listOf(IndexedPoolView(savedAddress, IndexedPoolData.NoDataYet, false))
+        publisher.publishNow()
+        assertTrue(store.current().pools.isEmpty(), "the saved pool is left out while its tokens are missing")
+
+        registerToken(savedMintA, 10)
+        registerToken(savedMintB, 11)
+        publisher.publishNow()
+        assertEquals(listOf(PoolId("solana", savedAddress.toBase58())), store.current().pools.map { it.id })
+
+        val builtMintA = key(900_012)
+        val builtMintB = key(900_013)
+        val built = poolWith(6, builtMintA, builtMintB, dataTime = start)
+        views = listOf(builtView(built, start))
+        publisher.publishNow()
+        assertTrue(store.current().pools.isEmpty(), "the built pool is left out while its tokens are missing")
+
+        registerToken(builtMintA, 12)
+        registerToken(builtMintB, 13)
+        publisher.publishNow()
+        assertEquals(listOf(built.id), store.current().pools.map { it.id })
+    }
+
     // ---- Start ----
 
     @Test
@@ -288,28 +410,47 @@ class PublisherTest {
         lastSlotAt: Instant,
     ): LiveStreamSession = LiveStreamSession("free-1", RpcProviderKind.FREE, liveSince, lastSlotAt)
 
+    /** A test pool with the given mints, and the given built data time; its token data is registered as given. */
+    private fun poolWith(
+        n: Long,
+        mintA: Pubkey,
+        mintB: Pubkey,
+        dataTime: Instant?,
+    ): ConstantProductTestPool = pool(PoolId("solana", key(n).toBase58()), mintA, mintB, dataTime)
+
     /** A test pool with one token pair, registered token data, and the given built data time. */
     private fun pool(
         n: Long,
         dataTime: Instant?,
-    ): ConstantProductTestPool {
-        val address = key(n)
-        val mintA = mintToken(n * 2)
-        val mintB = mintToken(n * 2 + 1)
-        return ConstantProductTestPool(
-            id = PoolId("solana", address.toBase58()),
+    ): ConstantProductTestPool = pool(PoolId("solana", key(n).toBase58()), mintToken(n * 2), mintToken(n * 2 + 1), dataTime)
+
+    private fun pool(
+        id: PoolId,
+        mintA: Pubkey,
+        mintB: Pubkey,
+        dataTime: Instant?,
+    ): ConstantProductTestPool =
+        ConstantProductTestPool(
+            id = id,
             tokenA = TokenId("solana", mintA.toBase58()),
             tokenB = TokenId("solana", mintB.toBase58()),
             reserveA = BigInteger.valueOf(1_000_000_000),
             reserveB = BigInteger.valueOf(2_000_000_000),
             dataTime = dataTime,
         )
-    }
 
     private fun mintToken(n: Long): Pubkey {
         val mint = key(100_000 + n)
-        tokenData[mint] = StoredToken(mint, key(200_000 + n), 6, "T$n", start)
+        registerToken(mint, n)
         return mint
+    }
+
+    /** Puts the chain data of [mint] into the token data, as the read of the mint does (7.6). */
+    private fun registerToken(
+        mint: Pubkey,
+        n: Long,
+    ) {
+        tokenData[mint] = StoredToken(mint, key(200_000 + n), 6, "T$n", start)
     }
 
     private fun key(n: Long): Pubkey {
