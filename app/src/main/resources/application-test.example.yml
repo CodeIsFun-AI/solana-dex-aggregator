@@ -45,6 +45,14 @@ dexagg:
     usd-anchor-mints:
       - EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v # USDC
       - Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB # USDT
+  jupiter:
+    # Jupiter API address, without path. Leave the default unless you use a fake Jupiter.
+    base-url: https://api.jup.ag
+    # Optional Jupiter API key. It is a secret: keep it only in application-test.yml.
+    # Empty: no x-api-key header is sent, and Jupiter allows about 5 comparisons in 10 seconds.
+    api-key: ""
+    # Public wallet address sent as taker (no key, no signature, no money). The default is fine.
+    taker: GkwFnmMDvn3HGMpJpWBg8tgJxr3NxNvg3AXxvXVPbRGJ
 
 spring:
   datasource:

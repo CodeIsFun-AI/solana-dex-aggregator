@@ -23,6 +23,13 @@ dexagg:
     usd-anchor-mints:
       - EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v # USDC
       - Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB # USDT
+  jupiter:
+    # Jupiter API address, without path (8.5). Tests and the acceptance profile point it to a fake.
+    base-url: https://api.jup.ag
+    # Optional Jupiter API key (a secret, PD-25). Empty: no x-api-key header is sent. Never put a real key here.
+    api-key: ""
+    # Public wallet address sent as taker (needed by /build; no key, no signature, no money; ADR-013).
+    taker: GkwFnmMDvn3HGMpJpWBg8tgJxr3NxNvg3AXxvXVPbRGJ
 
 spring:
   datasource:

@@ -35,9 +35,32 @@ class SettingsPropertiesTest {
 
         assertEquals(3, RoutingProperties().hopLimit)
         assertEquals(
+            JupiterProperties(
+                baseUrl = "https://api.jup.ag",
+                apiKey = "",
+                taker = "GkwFnmMDvn3HGMpJpWBg8tgJxr3NxNvg3AXxvXVPbRGJ",
+            ),
+            JupiterProperties(),
+        )
+        assertEquals(
             listOf("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"),
             PricingProperties().usdAnchorMints,
         )
+    }
+
+    @Test
+    fun `a bad Jupiter base-url or taker names its key and never shows the key`() {
+        for (address in listOf("ftp://api.jup.ag", "not an address", "https:///no-host", "https://my_node.example")) {
+            val failure = assertThrows<SettingsException> { JupiterProperties(baseUrl = address) }
+            assertEquals("dexagg.jupiter.base-url", failure.key)
+        }
+        for (taker in listOf("", "not-a-mint", "1111111111111111111111111111111")) {
+            val failure = assertThrows<SettingsException> { JupiterProperties(taker = taker) }
+            assertEquals("dexagg.jupiter.taker", failure.key)
+        }
+        val withKey = JupiterProperties(apiKey = "SECRET-KEY-123")
+        assertFalse("SECRET-KEY-123" in withKey.toString(), withKey.toString())
+        assertTrue("<hidden>" in withKey.toString())
     }
 
     @Test

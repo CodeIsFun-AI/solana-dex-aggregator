@@ -11,6 +11,7 @@ import org.springframework.context.annotation.Configuration
     IndexingProperties::class,
     RoutingProperties::class,
     PricingProperties::class,
+    JupiterProperties::class,
 )
 class SettingsConfiguration(
     rpcProperties: RpcProperties,
