@@ -1,7 +1,7 @@
-// Token units and smallest units (PD-4, architecture.md 9.3 and 13, technical-standards.md 12).
+// Token units and smallest units (PD-4, architecture.md 9.3, technical-standards.md 12 and 13).
 // Never use JavaScript numbers for token amounts: the math is string or BigInt only.
 
-/** The largest amount on the chain: 18,446,744,073,709,551,615 (architecture.md 13). */
+/** The largest amount on the chain: 18,446,744,073,709,551,615 (technical-standards.md 13). */
 export const LARGEST_AMOUNT = 18446744073709551615n
 
 /** Digits with at most one dot: `1`, `1.5`, `.5`, and `5.` (architecture.md 9.3). */

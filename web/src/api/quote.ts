@@ -1,27 +1,21 @@
 // The typed call for the quote (architecture.md 8.3).
 import { ApiError, apiGet } from './client'
-
-/** A token as the 8.3 answer gives it, in the token form of 8.2. */
-export interface QuoteToken {
-  mint: string
-  symbol: string
-  decimals: number
-}
+import { isToken, type Token } from './tokens'
 
 /** One hop of the route (architecture.md 8.3). */
 export interface QuoteHop {
   dex: string
   pool: string
-  input: QuoteToken
-  output: QuoteToken
+  input: Token
+  output: Token
   inAmount: string
   outAmount: string
 }
 
 /** The 200 answer of `GET /api/v1/quote` (architecture.md 8.3). */
 export interface QuoteAnswer {
-  inputToken: QuoteToken
-  outputToken: QuoteToken
+  inputToken: Token
+  outputToken: Token
   inAmount: string
   outAmount: string
   dataAgeMs: number
@@ -83,16 +77,6 @@ function isQuoteHop(value: unknown): value is QuoteHop {
     isToken(value.output) &&
     isAmountText(value.inAmount) &&
     isAmountText(value.outAmount)
-  )
-}
-
-function isToken(value: unknown): value is QuoteToken {
-  return (
-    isObject(value) &&
-    typeof value.mint === 'string' &&
-    typeof value.symbol === 'string' &&
-    typeof value.decimals === 'number' &&
-    Number.isSafeInteger(value.decimals)
   )
 }
 

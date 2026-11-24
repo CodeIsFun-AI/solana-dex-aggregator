@@ -48,7 +48,8 @@ function isTokenSearchAnswer(value: unknown): value is TokenSearchAnswer {
   return isObject(value) && Array.isArray(value.tokens) && value.tokens.every(isToken)
 }
 
-function isToken(value: unknown): value is Token {
+/** True for the token form of architecture.md 8.2. */
+export function isToken(value: unknown): value is Token {
   return (
     isObject(value) &&
     typeof value.mint === 'string' &&

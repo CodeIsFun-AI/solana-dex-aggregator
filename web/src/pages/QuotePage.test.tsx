@@ -334,6 +334,53 @@ describe('QuotePage (architecture.md 9.3)', () => {
     expect(screen.queryByText('Output amount: 999.999999')).not.toBeInTheDocument()
   })
 
+  it.each([
+    [150, '0.2'],
+    [250, '0.3'],
+    [1150, '1.2'],
+  ])(
+    'SOLANADEXA-14 AC 3: shows %i ms of data age as %s s, with one rounding rule also at ties',
+    async (dataAgeMs, expected) => {
+      stubApi(async () => jsonAnswer(200, quoteAnswer({ dataAgeMs })))
+      await pageReady('1.5')
+
+      await userEvent.click(quoteButton())
+
+      expect(await screen.findByText(`Data age: ${expected} s`)).toBeInTheDocument()
+    },
+  )
+
+  it('technical: a pick while a call runs makes its answer old', async () => {
+    const first = deferred()
+    stubApi(async () => first.promise)
+    render(<QuotePage />)
+    await pickBoth()
+    await userEvent.type(screen.getByLabelText('Amount'), '1.5')
+
+    await userEvent.click(quoteButton())
+    await pick('Output token', NO_SYMBOL)
+
+    await act(async () => {
+      first.resolve(jsonAnswer(200, quoteAnswer()))
+    })
+
+    expect(screen.queryByText('Raydium CLMM: SOL → USDC')).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Data age:/)).not.toBeInTheDocument()
+  })
+
+  it('technical: a pick clears the shown quote', async () => {
+    stubApi(async () => jsonAnswer(200, quoteAnswer()))
+    await pageReady('1.5')
+
+    await userEvent.click(quoteButton())
+    expect(await screen.findByText('Input amount: 1.5')).toBeInTheDocument()
+
+    await pick('Output token', NO_SYMBOL)
+
+    expect(screen.queryByText('Input amount: 1.5')).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Data age:/)).not.toBeInTheDocument()
+  })
+
   it('technical: ignores an older answer that comes after a failed amount check', async () => {
     const first = deferred()
     stubApi(async () => first.promise)

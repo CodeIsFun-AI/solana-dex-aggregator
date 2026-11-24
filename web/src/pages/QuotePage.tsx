@@ -4,17 +4,14 @@ import { getQuote, type QuoteAnswer, type QuoteHop, type QuoteResult } from '../
 import type { Token } from '../api/tokens'
 import { TokenPicker } from '../components/TokenPicker'
 import { fromSmallestUnit, toSmallestUnit } from '../lib/amounts'
+import { dataAgeSeconds } from '../lib/dataAge'
+import { tokenName } from '../lib/tokenName'
 
 /** The page's own text for a failed amount check: the same text as the API (architecture.md 9.3). */
 const AMOUNT_NOT_VALID_TEXT = 'Amount not valid.'
 
 /** The fixed text when the call gives no answer in the form of architecture.md 8.1 (PD-33). */
 const QUOTE_NOT_LOADED_TEXT = 'Quote could not be loaded.'
-
-/** The symbol, or the mint when the symbol is empty (PD-13). */
-function nameOf(token: { mint: string; symbol: string }): string {
-  return token.symbol === '' ? token.mint : token.symbol
-}
 
 /** Two token pickers, an amount field, "Get quote", and the view of the latest answer. */
 export function QuotePage() {
@@ -86,12 +83,12 @@ function QuoteView({ quote }: { quote: QuoteAnswer }) {
       </ul>
       <p>Input amount: {fromSmallestUnit(quote.inAmount, quote.inputToken.decimals)}</p>
       <p>Output amount: {fromSmallestUnit(quote.outAmount, quote.outputToken.decimals)}</p>
-      <p>Data age: {(quote.dataAgeMs / 1000).toFixed(1)} s</p>
+      <p>Data age: {dataAgeSeconds(quote.dataAgeMs)} s</p>
     </>
   )
 }
 
 /** One hop: the DEX name, then token in → token out, by symbol or by mint (architecture.md 9.3). */
 function hopText(hop: QuoteHop): string {
-  return `${hop.dex}: ${nameOf(hop.input)} → ${nameOf(hop.output)}`
+  return `${hop.dex}: ${tokenName(hop.input)} → ${tokenName(hop.output)}`
 }

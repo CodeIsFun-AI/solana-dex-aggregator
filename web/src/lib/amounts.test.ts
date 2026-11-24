@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { fromSmallestUnit, LARGEST_AMOUNT, toSmallestUnit } from './amounts'
 
-// Unit tests of the amount conversion (PD-4, architecture.md 9.3 and 13).
+// Unit tests of the amount conversion (PD-4, architecture.md 9.3, technical-standards.md 13).
 
 describe('toSmallestUnit (architecture.md 9.3)', () => {
   it('keeps an amount with no decimals as it is', () => {
