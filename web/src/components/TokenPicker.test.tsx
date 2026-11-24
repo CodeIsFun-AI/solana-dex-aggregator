@@ -21,6 +21,37 @@ function fakeApi(status: number, body: unknown) {
   return fetchMock
 }
 
+/** A fake API that answers with the given status and raw body text. */
+function fakeRawApi(status: number, body: string) {
+  const fetchMock = vi.fn(
+    async () =>
+      new Response(body, {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+  )
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+/** A response that the test resolves or rejects later. */
+function deferredResponse() {
+  let resolve!: (response: Response) => void
+  let reject!: (error: unknown) => void
+  const promise = new Promise<Response>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+function tokensAnswer(tokens: Array<{ mint: string; symbol: string; decimals: number }>) {
+  return new Response(JSON.stringify({ tokens }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
 describe('TokenPicker (architecture.md 9.2)', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
@@ -152,5 +183,190 @@ describe('TokenPicker (architecture.md 9.2)', () => {
 
     expect(screen.queryByRole('listitem')).not.toBeInTheDocument()
     expect(screen.getByTestId('picked-token').textContent).toBe(`Picked: SOL ${MINT_C}`)
+  })
+
+  it('SOLANADEXA-12 AC 10: a network failure shows the fixed text only', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch')
+      }),
+    )
+    render(<TokenPicker label="Input token" onPick={vi.fn()} />)
+
+    await userEvent.type(screen.getByLabelText('Input token'), 'USDC{Enter}')
+
+    expect(await screen.findByText('Tokens could not be loaded.')).toBeInTheDocument()
+    expect(screen.queryByRole('listitem')).not.toBeInTheDocument()
+    expect(screen.queryByText('No matching tokens.')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['a 502 HTML page', 502, '<html>Bad Gateway</html>'],
+    ['a 5xx with an empty body', 500, ''],
+    ['an error status with JSON that is not 8.1', 500, '{"message":"x"}'],
+    ['a 200 HTML page', 200, '<!doctype html><html></html>'],
+    ['a 200 JSON body with no tokens', 200, '{"result":[]}'],
+    [
+      'a 200 body with a token of the wrong form',
+      200,
+      JSON.stringify({ tokens: [{ mint: MINT_A, symbol: 'USDC' }] }),
+    ],
+  ])(
+    'SOLANADEXA-12 AC 10: %s shows the fixed text only',
+    async (_, status, body) => {
+      fakeRawApi(status, body)
+      render(<TokenPicker label="Input token" onPick={vi.fn()} />)
+
+      await userEvent.type(screen.getByLabelText('Input token'), 'USDC{Enter}')
+
+      expect(await screen.findByText('Tokens could not be loaded.')).toBeInTheDocument()
+      expect(screen.queryByRole('listitem')).not.toBeInTheDocument()
+      expect(screen.queryByText('No matching tokens.')).not.toBeInTheDocument()
+    },
+  )
+
+  it('SOLANADEXA-12 AC 10: a picked token stays shown after a failed search', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(tokensAnswer([{ mint: MINT_A, symbol: 'USDC', decimals: 6 }]))
+        .mockRejectedValueOnce(new TypeError('Failed to fetch')),
+    )
+    render(<TokenPicker label="Input token" onPick={vi.fn()} />)
+    const input = screen.getByLabelText('Input token')
+
+    await userEvent.type(input, 'USDC{Enter}')
+    await userEvent.click(await screen.findByRole('button', { name: `USDC ${MINT_A}` }))
+    await userEvent.type(input, 'X{Enter}')
+
+    expect(await screen.findByText('Tokens could not be loaded.')).toBeInTheDocument()
+    expect(screen.getByTestId('picked-token').textContent).toBe(`Picked: USDC ${MINT_A}`)
+    expect(screen.queryByRole('listitem')).not.toBeInTheDocument()
+    expect(screen.queryByText('No matching tokens.')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    [
+      'a result list',
+      new Response(JSON.stringify({ tokens: [{ mint: MINT_A, symbol: 'USDC', decimals: 6 }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+      'listitem',
+    ],
+    [
+      'an empty result',
+      new Response('{"tokens":[]}', {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+      'No matching tokens.',
+    ],
+    [
+      'TOKEN_NOT_FOUND',
+      new Response('{"error":{"code":"TOKEN_NOT_FOUND","message":"Token not found."}}', {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+      'Token not found.',
+    ],
+  ])('SOLANADEXA-12 AC 10: %s replaces the fixed text', async (_, response, expected) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValueOnce(response),
+    )
+    render(<TokenPicker label="Input token" onPick={vi.fn()} />)
+    const input = screen.getByLabelText('Input token')
+
+    await userEvent.type(input, 'USDC{Enter}')
+    expect(await screen.findByText('Tokens could not be loaded.')).toBeInTheDocument()
+
+    await userEvent.type(input, 'X{Enter}')
+    if (expected === 'listitem') {
+      expect(await screen.findByRole('listitem')).toBeInTheDocument()
+    } else {
+      expect(await screen.findByText(expected)).toBeInTheDocument()
+    }
+    expect(screen.queryByText('Tokens could not be loaded.')).not.toBeInTheDocument()
+  })
+
+  it('a failure of an older search changes nothing', async () => {
+    const older = deferredResponse()
+    const newer = deferredResponse()
+    const responses = [older.promise, newer.promise]
+    let call = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => responses[call++]),
+    )
+    render(<TokenPicker label="Input token" onPick={vi.fn()} />)
+    const input = screen.getByLabelText('Input token')
+
+    await userEvent.type(input, 'USD{Enter}')
+    await userEvent.clear(input)
+    await userEvent.type(input, 'SOL{Enter}')
+
+    await act(async () => newer.resolve(tokensAnswer([{ mint: MINT_C, symbol: 'SOL', decimals: 9 }])))
+    expect(await screen.findByText(`SOL ${MINT_C}`)).toBeInTheDocument()
+
+    await act(async () => older.reject(new TypeError('Failed to fetch')))
+
+    expect(screen.getByText(`SOL ${MINT_C}`)).toBeInTheDocument()
+    expect(screen.queryByText('Tokens could not be loaded.')).not.toBeInTheDocument()
+  })
+
+  it('a failure that arrives after a pick changes nothing', async () => {
+    const first = deferredResponse()
+    const late = deferredResponse()
+    const responses = [first.promise, late.promise]
+    let call = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => responses[call++]),
+    )
+    render(<TokenPicker label="Input token" onPick={vi.fn()} />)
+    const input = screen.getByLabelText('Input token')
+
+    await userEvent.type(input, 'SOL{Enter}')
+    await act(async () => first.resolve(tokensAnswer([{ mint: MINT_C, symbol: 'SOL', decimals: 9 }])))
+    await userEvent.type(input, 'X{Enter}')
+    await userEvent.click(await screen.findByRole('button', { name: `SOL ${MINT_C}` }))
+
+    await act(async () => late.reject(new TypeError('Failed to fetch')))
+
+    expect(screen.queryByText('Tokens could not be loaded.')).not.toBeInTheDocument()
+    expect(screen.getByTestId('picked-token').textContent).toBe(`Picked: SOL ${MINT_C}`)
+  })
+
+  it('a 500 INTERNAL_ERROR body shows "Internal error."', async () => {
+    fakeRawApi(500, '{"error":{"code":"INTERNAL_ERROR","message":"Internal error."}}')
+    render(<TokenPicker label="Input token" onPick={vi.fn()} />)
+
+    await userEvent.type(screen.getByLabelText('Input token'), 'USDC{Enter}')
+
+    expect(await screen.findByText('Internal error.')).toBeInTheDocument()
+    expect(screen.queryByText('Tokens could not be loaded.')).not.toBeInTheDocument()
+  })
+
+  it('SOLANADEXA-12 AC 11: an empty text is searched and shows "No matching tokens."', async () => {
+    const fetchMock = fakeApi(200, { tokens: [] })
+    render(<TokenPicker label="Input token" onPick={vi.fn()} />)
+
+    await userEvent.type(screen.getByLabelText('Input token'), '{Enter}')
+
+    expect(await screen.findByText('No matching tokens.')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/tokens?query=', expect.anything())
+  })
+
+  it('SOLANADEXA-12 AC 11: a text of only spaces is searched and shows "No matching tokens."', async () => {
+    const fetchMock = fakeApi(200, { tokens: [] })
+    render(<TokenPicker label="Input token" onPick={vi.fn()} />)
+
+    await userEvent.type(screen.getByLabelText('Input token'), '   {Enter}')
+
+    expect(await screen.findByText('No matching tokens.')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/tokens?query=+++', expect.anything())
   })
 })

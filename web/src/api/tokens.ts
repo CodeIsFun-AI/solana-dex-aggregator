@@ -1,5 +1,5 @@
 // The typed call for the token search (architecture.md 8.2).
-import { apiGet } from './client'
+import { ApiError, apiGet } from './client'
 
 /** A token as architecture.md 8.2 gives it. `symbol` is `""` when the token has none (PD-13). */
 export interface Token {
@@ -13,13 +13,51 @@ export interface TokenSearchAnswer {
   tokens: Token[]
 }
 
+/**
+ * The outcome of a token search:
+ * a 200 8.2 body, an error body of architecture.md 8.1, or no 8.1 answer
+ * (network failure, or an answer that is neither of the two).
+ */
+export type TokenSearchResult =
+  | { kind: 'tokens'; tokens: Token[] }
+  | { kind: 'error'; message: string }
+  | { kind: 'failed' }
+
 export const TOKENS_PATH = '/api/v1/tokens'
 
 /**
- * Calls `GET /api/v1/tokens?query={text}` and returns the tokens in the order of the answer.
- * An error answer (for example `TOKEN_NOT_FOUND`) is thrown as an `ApiError`.
+ * Calls `GET /api/v1/tokens?query={text}` and says which of the three outcomes it gave.
+ * An error answer (for example `TOKEN_NOT_FOUND`) gives its `message`.
  */
-export async function searchTokens(query: string): Promise<Token[]> {
-  const answer = await apiGet<TokenSearchAnswer>(TOKENS_PATH, { query })
-  return answer.tokens
+export async function searchTokens(query: string): Promise<TokenSearchResult> {
+  let body: unknown
+  try {
+    body = await apiGet<unknown>(TOKENS_PATH, { query })
+  } catch (error) {
+    if (error instanceof ApiError) return { kind: 'error', message: error.message }
+    return { kind: 'failed' }
+  }
+  return isTokenSearchAnswer(body) ? { kind: 'tokens', tokens: body.tokens } : { kind: 'failed' }
+}
+
+/**
+ * True when the body is the 8.2 answer: `tokens` is a list, and each token has a
+ * text `mint`, a text `symbol`, and a whole number `decimals` (architecture.md 9.2).
+ */
+function isTokenSearchAnswer(value: unknown): value is TokenSearchAnswer {
+  return isObject(value) && Array.isArray(value.tokens) && value.tokens.every(isToken)
+}
+
+function isToken(value: unknown): value is Token {
+  return (
+    isObject(value) &&
+    typeof value.mint === 'string' &&
+    typeof value.symbol === 'string' &&
+    typeof value.decimals === 'number' &&
+    Number.isSafeInteger(value.decimals)
+  )
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
 }
