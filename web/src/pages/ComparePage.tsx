@@ -100,6 +100,7 @@ function ComparisonView({
   const { ours, jupiter, difference } = answer
   return (
     <>
+      <h2>Our quote</h2>
       {ours.quote !== null && <QuoteView quote={ours.quote} />}
       {ours.error !== null && <p>{ours.error.message}</p>}
       <h2>Jupiter Metis</h2>
