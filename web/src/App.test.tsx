@@ -40,11 +40,14 @@ describe('App shell (architecture.md 9.1, PD-28)', () => {
     expect(links.map((link) => link.getAttribute('href'))).toEqual(['/', '/compare', '/stats'])
   })
 
-  it('shows on /compare the link bar and only the heading "Jupiter comparison"', () => {
+  it('shows on /compare the link bar, the heading "Jupiter comparison", and the compare page', () => {
     openAt('/compare')
     expect(linkBar()).toBeInTheDocument()
     expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Jupiter comparison'])
-    expect(screen.getByRole('main')).toHaveTextContent(/^Jupiter comparison$/)
+    expect(screen.getByLabelText('Input token')).toBeInTheDocument()
+    expect(screen.getByLabelText('Output token')).toBeInTheDocument()
+    expect(screen.getByLabelText('Amount')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Compare' })).toBeDisabled()
   })
 
   it('shows on / the link bar, the heading "Quote", and the quote page', () => {
