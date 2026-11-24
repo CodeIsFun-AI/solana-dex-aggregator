@@ -14,7 +14,7 @@ import path from 'node:path';
 
 import type { Chain } from './chain.js';
 import { ChainError, OptionError, Stop } from './errors.js';
-import { makeKey, readKeyFile, writeKeyFile } from './key.js';
+import { makeKey, readKeyFile, writeKeyFile, type SetupKey } from './key.js';
 import { LockHeldError, acquireLock } from './lock.js';
 import {
   brokenSetMessage,
@@ -35,8 +35,10 @@ import {
   costOf,
   listMissing,
   readResultFile,
+  withTokenRecord,
   writeResultFile,
 } from './result-file.js';
+import { makeMissingTokens } from './tokens.js';
 
 /** What a run needs from the outside, so tests can replace it. */
 export interface RunDeps {
@@ -45,8 +47,8 @@ export interface RunDeps {
   readonly stderr: (text: string) => void;
   /** The current time in milliseconds since the epoch. */
   readonly now: () => number;
-  /** The chain of the `--rpc` address. */
-  readonly makeChain: (rpcUrl: string) => Chain;
+  /** The chain of the `--rpc` address, with the key that signs its transactions. */
+  readonly makeChain: (rpcUrl: string, key: SetupKey) => Chain;
 }
 
 /**
@@ -121,14 +123,15 @@ async function runWithLock(folder: string, options: Options, deps: RunDeps): Pro
   }
 
   const key = readKeyFile(keyPath);
-  const result = readResultFile(resultPath);
+  let result = readResultFile(resultPath);
   const now = deps.now();
-  const { set, created } = chooseSet(result, options, now);
+  const { set: chosen, created } = chooseSet(result, options, now);
   if (created) {
     writeResultFile(resultPath, result);
   }
+  let set = chosen;
 
-  const chain = deps.makeChain(options.rpc);
+  const chain = deps.makeChain(options.rpc, key);
 
   const broken = await inStep(`checking the saved accounts of set ${set.number}`, () =>
     checkSavedAccounts(set, chain),
@@ -147,12 +150,54 @@ async function runWithLock(folder: string, options: Options, deps: RunDeps): Pro
     throw new Stop(notEnoughSolMessage(key.address, balanceLamports, neededLamports));
   }
 
+  // The token step of 13.7.4 and 13.7.5: mints, metadata, and supply. It also
+  // checks every token on every run, so a token whose supply was not made yet
+  // is finished. The pools and the stock come in later tasks of the same feature.
+  try {
+    set = await makeMissingTokens(set, {
+      chain,
+      authority: key.address,
+      save: (record) => {
+        result = withTokenRecord(result, set.number, record);
+        writeResultFile(resultPath, result);
+      },
+    });
+  } catch (error) {
+    if (error instanceof ChainError) {
+      throw tokenStepStop(error, key.address, balanceLamports, resultPath, set, options);
+    }
+    throw error;
+  }
+
+  const missingAfter = listMissing(set, options.wallet);
+  const neededAfter = costOf(missingAfter);
   const message =
-    missing.length === 0
+    missingAfter.length === 0
       ? summaryMessage(set, resultPath)
-      : progressMessage(set, missing, balanceLamports, neededLamports, key.address, resultPath);
+      : progressMessage(set, missingAfter, balanceLamports, neededAfter, key.address, resultPath);
   deps.stdout(`${message}\n`);
   return 0;
+}
+
+/**
+ * Turns a failed token step into the right stop (13.7.6): too little SOL, or a
+ * chain call that failed. What was made is already saved after each part.
+ */
+function tokenStepStop(
+  error: ChainError,
+  address: string,
+  balanceLamports: bigint,
+  resultPath: string,
+  set: { readonly number: number },
+  options: Options,
+): Stop {
+  if (error.insufficientSol) {
+    const saved = readResultFile(resultPath);
+    const current = saved.sets.find((candidate) => candidate.number === set.number);
+    const needed = current === undefined ? 0n : costOf(listMissing(current, options.wallet));
+    return new Stop(notEnoughSolMessage(address, balanceLamports, needed));
+  }
+  return new Stop(stepFailedMessage(`making the tokens of set ${set.number}`, error.message));
 }
 
 /**

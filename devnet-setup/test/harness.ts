@@ -6,12 +6,17 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import type { Chain } from '../src/chain.js';
+import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from '@solana/spl-token';
+import { Keypair, PublicKey } from '@solana/web3.js';
+
+import type { Chain, MintInfo } from '../src/chain.js';
 import { ChainError } from '../src/errors.js';
+import { TEST_TOKEN_DECIMALS, TEST_TOKEN_SUPPLY } from '../src/plan.js';
 import {
   DEVNET_DEX_PROGRAMS,
   DEVNET_OPENBOOK_PROGRAM,
   METAPLEX_METADATA_PROGRAM,
+  SPL_TOKEN_PROGRAM,
 } from '../src/programs.js';
 import { runSetup } from '../src/run.js';
 import type { PoolRecord, ResultFile, SetRecord, TokenRecord } from '../src/result-file.js';
@@ -64,10 +69,19 @@ export class FakeChain implements Chain {
   readonly balances = new Map<string, bigint>();
   /** address → owner program. An address that is not here is gone. */
   readonly owners = new Map<string, string>();
+  /** mint address → its decimals and supply. */
+  readonly mints = new Map<string, { decimals: number; supply: bigint }>();
+  /** metadata account address → the mint it belongs to and its symbol. */
+  readonly metadata = new Map<string, { mint: string; symbol: string }>();
+  /** token account address → its amount. */
+  readonly tokenAccounts = new Map<string, bigint>();
   /** Every chain call, in order. */
   readonly calls: string[] = [];
   /** When set, `getBalance` fails with it. */
   failBalanceWith: ChainError | null = null;
+  /** When set, the n-th call of `method` (counting from 1) fails with `error`. */
+  failCall: { method: string; at: number; error: ChainError } | null = null;
+  private readonly counters = new Map<string, number>();
 
   async getBalance(address: string): Promise<bigint> {
     this.calls.push(`getBalance ${address}`);
@@ -81,6 +95,79 @@ export class FakeChain implements Chain {
     this.calls.push(`getAccountInfo ${address}`);
     return this.owners.get(address) ?? null;
   }
+
+  async getMint(address: string): Promise<MintInfo | null> {
+    this.calls.push(`getMint ${address}`);
+    const mint = this.mints.get(address);
+    return mint === undefined ? null : { decimals: mint.decimals, supply: mint.supply };
+  }
+
+  async getTokenAccountAmount(mint: string, owner: string): Promise<bigint | null> {
+    const address = tokenAccountAddress(mint, owner);
+    this.calls.push(`getTokenAccountAmount ${address}`);
+    return this.tokenAccounts.get(address) ?? null;
+  }
+
+  async getMetadataAccount(mint: string): Promise<{ address: string; symbol: string } | null> {
+    this.calls.push(`getMetadataAccount ${mint}`);
+    const address = metadataAddress(mint);
+    const metadata = this.metadata.get(address);
+    return metadata === undefined ? null : { address, symbol: metadata.symbol };
+  }
+
+  async createMint(decimals: number, _authority: string): Promise<string> {
+    await this.hit('createMint');
+    const address = Keypair.generate().publicKey.toBase58();
+    this.mints.set(address, { decimals, supply: 0n });
+    this.owners.set(address, SPL_TOKEN_PROGRAM);
+    this.calls.push(`createMint ${address}`);
+    return address;
+  }
+
+  async createMetadata(mint: string, _name: string, symbol: string, _uri: string): Promise<string> {
+    await this.hit('createMetadata');
+    const address = metadataAddress(mint);
+    this.metadata.set(address, { mint, symbol });
+    this.owners.set(address, METAPLEX_METADATA_PROGRAM);
+    this.calls.push(`createMetadata ${address} ${symbol}`);
+    return address;
+  }
+
+  async mintSupply(mint: string, owner: string, amount: bigint): Promise<void> {
+    await this.hit('mintSupply');
+    const address = tokenAccountAddress(mint, owner);
+    this.owners.set(address, SPL_TOKEN_PROGRAM);
+    this.tokenAccounts.set(address, (this.tokenAccounts.get(address) ?? 0n) + amount);
+    const current = this.mints.get(mint);
+    if (current !== undefined) {
+      current.supply += amount;
+    }
+    this.calls.push(`mintSupply ${mint} ${amount.toString()}`);
+  }
+
+  /** The n-th call of a method, so a test can make one of them fail. */
+  private async hit(method: string): Promise<void> {
+    const count = (this.counters.get(method) ?? 0) + 1;
+    this.counters.set(method, count);
+    if (this.failCall?.method === method && this.failCall.at === count) {
+      throw this.failCall.error;
+    }
+  }
+}
+
+/** The associated token account address of `owner` for `mint`. */
+export function tokenAccountAddress(mint: string, owner: string): string {
+  return getAssociatedTokenAddressSync(new PublicKey(mint), new PublicKey(owner), false, TOKEN_PROGRAM_ID).toBase58();
+}
+
+/** The Metaplex metadata account address of a mint (6.2). */
+export function metadataAddress(mint: string): string {
+  const program = new PublicKey(METAPLEX_METADATA_PROGRAM);
+  const [address] = PublicKey.findProgramAddressSync(
+    [Buffer.from('metadata'), program.toBuffer(), new PublicKey(mint).toBuffer()],
+    program,
+  );
+  return address.toBase58();
 }
 
 /** The output and exit code of a run. */
@@ -184,11 +271,14 @@ export function completeSet(number: number, now: number = FIXED_NOW): SetRecord 
 }
 
 /** Puts every saved account of the set on the fake chain, with its owner. */
-export function putSetOnChain(chain: FakeChain, set: SetRecord): void {
+export function putSetOnChain(chain: FakeChain, set: SetRecord, owner: string): void {
   for (const token of set.tokens) {
-    chain.owners.set(token.mint, 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA');
+    chain.owners.set(token.mint, SPL_TOKEN_PROGRAM);
+    chain.mints.set(token.mint, { decimals: TEST_TOKEN_DECIMALS, supply: TEST_TOKEN_SUPPLY });
+    chain.tokenAccounts.set(tokenAccountAddress(token.mint, owner), TEST_TOKEN_SUPPLY);
     if (token.metadataAccount !== null) {
       chain.owners.set(token.metadataAccount, METAPLEX_METADATA_PROGRAM);
+      chain.metadata.set(token.metadataAccount, { mint: token.mint, symbol: token.symbol });
     }
   }
   for (const pool of set.pools) {
