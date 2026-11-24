@@ -53,8 +53,11 @@ export async function getQuote(
   return isQuoteAnswer(body) ? { kind: 'quote', quote: body } : { kind: 'failed' }
 }
 
-/** True when the body is the 8.3 success body: the tokens, the amounts, the time, and the route. */
-function isQuoteAnswer(value: unknown): value is QuoteAnswer {
+/**
+ * True when the body is the 8.3 success body: the tokens, the amounts, the time, and the route.
+ * The comparison call uses it for `ours.quote` (architecture.md 8.5.3).
+ */
+export function isQuoteAnswer(value: unknown): value is QuoteAnswer {
   return (
     isObject(value) &&
     isToken(value.inputToken) &&
@@ -81,7 +84,7 @@ function isQuoteHop(value: unknown): value is QuoteHop {
 }
 
 /** An amount is a JSON string of digits, in the smallest unit (technical-standards.md 13). */
-function isAmountText(value: unknown): value is string {
+export function isAmountText(value: unknown): value is string {
   return typeof value === 'string' && /^\d+$/.test(value)
 }
 

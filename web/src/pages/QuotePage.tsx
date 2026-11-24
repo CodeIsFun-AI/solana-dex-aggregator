@@ -1,11 +1,10 @@
 // The quote page (architecture.md 9.3, F-05, SOLANADEXA-44).
 import { useId, useRef, useState, type FormEvent } from 'react'
-import { getQuote, type QuoteAnswer, type QuoteHop, type QuoteResult } from '../api/quote'
+import { getQuote, type QuoteResult } from '../api/quote'
 import type { Token } from '../api/tokens'
+import { QuoteView } from '../components/QuoteView'
 import { TokenPicker } from '../components/TokenPicker'
-import { fromSmallestUnit, toSmallestUnit } from '../lib/amounts'
-import { dataAgeSeconds } from '../lib/dataAge'
-import { tokenName } from '../lib/tokenName'
+import { toSmallestUnit } from '../lib/amounts'
 
 /** The page's own text for a failed amount check: the same text as the API (architecture.md 9.3). */
 const AMOUNT_NOT_VALID_TEXT = 'Amount not valid.'
@@ -75,25 +74,4 @@ export function QuotePage() {
       {shown?.kind === 'failed' && <p>{QUOTE_NOT_LOADED_TEXT}</p>}
     </>
   )
-}
-
-/** The success view of architecture.md 9.3: the hops, the amounts, and the data age. */
-function QuoteView({ quote }: { quote: QuoteAnswer }) {
-  return (
-    <>
-      <ul>
-        {quote.route.map((hop, index) => (
-          <li key={`${hop.pool}-${String(index)}`}>{hopText(hop)}</li>
-        ))}
-      </ul>
-      <p>Input amount: {fromSmallestUnit(quote.inAmount, quote.inputToken.decimals)}</p>
-      <p>Output amount: {fromSmallestUnit(quote.outAmount, quote.outputToken.decimals)}</p>
-      <p>Data age: {dataAgeSeconds(quote.dataAgeMs)} s</p>
-    </>
-  )
-}
-
-/** One hop: the DEX name, then token in → token out, by symbol or by mint (architecture.md 9.3). */
-function hopText(hop: QuoteHop): string {
-  return `${hop.dex}: ${tokenName(hop.input)} → ${tokenName(hop.output)}`
 }
