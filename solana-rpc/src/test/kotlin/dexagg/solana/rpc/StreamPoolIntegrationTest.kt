@@ -126,34 +126,58 @@ class StreamPoolIntegrationTest {
         providerName: String,
     ): List<String> = logs.texts.filter { it.contains("'$providerName'") && it.contains("lost") }
 
+    /** The INFO lines of rule 7 that say the paid session of [providerName] opened. */
+    private fun paidOpenedLines(
+        logs: LogCapture,
+        providerName: String = "P",
+    ): Int = logs.texts.count { it.contains("'$providerName'") && it.contains("paid stream session is opened") }
+
     // ---- product behaviour
 
     @Test
     fun `F-11 AC 10 the free sessions live, the paid session only while no free session is live`() {
         ticksOn(f1, f2, paid)
         val pool = newPool(providers = listOf(f1, f2, paid))
-        pool.start()
-        awaitLive("F1", "F2")
-        assertEquals(0, paid.server.streamConnectionCount(), "the paid provider has a connection while free sessions are live")
-        assertTrue(liveNames().none { it == "P" })
+        LogCapture.of(StreamPool::class.java).use { logs ->
+            pool.start()
+            awaitLive("F1", "F2")
+            // The paid session opens at start, while no free session is live yet (architecture.md 4.7 rule 3,
+            // PD-41). Its close never waits (4.5), so the fake still counts its connection for a short time
+            // after the product closed it. Wait for the count with the test's time limit; never check it once
+            // (technical-standards.md 8, "Closed connections in stream tests").
+            await("the paid connection is closed") { paid.server.streamConnectionCount() == 0 }
+            assertTrue(liveNames().none { it == "P" })
 
-        // Both free streams close: the paid session opens and becomes live.
-        f1.server.streamMode = StreamMode.CLOSED
-        f2.server.streamMode = StreamMode.CLOSED
-        await("the paid session is live") { liveNames() == listOf("P") }
-        assertEquals(1, paid.server.streamConnectionCount())
+            // The pool does not open the paid session again while F1 and F2 stay live: neither the fake's
+            // connection count nor the INFO line of rule 7 changes when the clock moves by the probe interval.
+            await("the paid session opened line at start") { paidOpenedLines(logs) >= 1 }
+            val paidOpenedBefore = paidOpenedLines(logs)
+            advanceClock(probeInterval, keepLive = listOf(f1, f2))
+            assertEquals(0, paid.server.streamConnectionCount(), "the paid session was opened again while free sessions are live")
+            assertEquals(
+                paidOpenedBefore,
+                paidOpenedLines(logs),
+                "a new paid session was opened while free sessions are live: ${logs.texts}",
+            )
 
-        // F1 works again: after the probe interval it is live and the paid connection is closed.
-        f1.server.streamMode = StreamMode.UP
-        advanceClock(probeInterval, keepLive = listOf(paid))
-        awaitLive("F1")
-        await("the paid connection is closed") { paid.server.streamConnectionCount() == 0 }
-        assertTrue(liveNames().none { it == "P" })
+            // Both free streams close: the paid session opens and becomes live.
+            f1.server.streamMode = StreamMode.CLOSED
+            f2.server.streamMode = StreamMode.CLOSED
+            await("the paid session is live") { liveNames() == listOf("P") }
+            assertEquals(1, paid.server.streamConnectionCount())
 
-        // All three close: no live session is left.
-        f1.server.streamMode = StreamMode.CLOSED
-        paid.server.streamMode = StreamMode.CLOSED
-        await("no live session") { pool.status(clock.instant()).isEmpty() }
+            // F1 works again: after the probe interval it is live and the paid connection is closed.
+            f1.server.streamMode = StreamMode.UP
+            advanceClock(probeInterval, keepLive = listOf(paid))
+            awaitLive("F1")
+            await("the paid connection is closed") { paid.server.streamConnectionCount() == 0 }
+            assertTrue(liveNames().none { it == "P" })
+
+            // All three close: no live session is left.
+            f1.server.streamMode = StreamMode.CLOSED
+            paid.server.streamMode = StreamMode.CLOSED
+            await("no live session") { pool.status(clock.instant()).isEmpty() }
+        }
     }
 
     @Test
