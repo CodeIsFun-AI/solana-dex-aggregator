@@ -99,16 +99,25 @@ class NetworkAddressesTest {
                 "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1",
                 "GpMZbSM2GgvTKHJirzeGfMFoaZ8UR2X7F4v8vHTvxFbL",
             )
-        val sources =
-            sourceDir()
-                .walkTopDown()
-                .filter { it.isFile && it.extension == "kt" && it.name != "NetworkAddresses.kt" }
-                .toList()
+        val root = repositoryRoot()
+        val sources = productSources(root)
         for (address in mainnetAddresses) {
-            val holders = sources.filter { address in it.readText() }.map { it.name }
+            val holders = sources.filter { address in it.readText() }.map { it.relativeTo(root).path }
             assertTrue(holders.isEmpty(), "$address is written outside the table: $holders")
         }
     }
+
+    /** Every file under `src/main` of the Kotlin product modules (architecture.md 13.2), without the table. */
+    private fun productSources(root: File): List<File> =
+        PRODUCT_MODULES.flatMap { module ->
+            val main = File(root, "$module/src/main")
+            check(main.isDirectory) { "Missing product module folder $main" }
+            main.walkTopDown().filter { it.isFile && it.name != "NetworkAddresses.kt" }.toList()
+        }
+
+    private fun repositoryRoot(): File =
+        sourceDir()
+            .parentFile.parentFile.parentFile.parentFile
 
     /** The `src/main/kotlin` folder of this module; the test may run from the module or the repository root. */
     private fun sourceDir(): File {
@@ -120,5 +129,9 @@ class NetworkAddressesTest {
             folder = folder.parentFile
         }
         error("Cannot find src/main/kotlin from ${System.getProperty("user.dir")}")
+    }
+
+    private companion object {
+        val PRODUCT_MODULES = listOf("app", "core", "jupiter", "solana-rpc", "solana-dex", "solana-indexer")
     }
 }
