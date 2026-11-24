@@ -138,6 +138,17 @@ function expectVisibleBoxNames() {
   }
 }
 
+/** Checks the heading of SOLANADEXA-15 AC 13: once, same level as "Jupiter Metis", before `part` and before it. */
+function expectOurQuoteHeading(...parts: HTMLElement[]) {
+  const heading = screen.getByRole('heading', { name: 'Our quote' })
+  expect(screen.getAllByRole('heading', { name: 'Our quote' })).toHaveLength(1)
+  const jupiterHeading = screen.getByRole('heading', { name: 'Jupiter Metis' })
+  expect(heading.tagName).toBe(jupiterHeading.tagName)
+  for (const part of [...parts, jupiterHeading]) {
+    expect(heading.compareDocumentPosition(part) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  }
+}
+
 describe('ComparePage (architecture.md 9.5)', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
@@ -244,6 +255,83 @@ describe('ComparePage (architecture.md 9.5)', () => {
 
     // No pass, fail, or verdict text (AC 4).
     expect(screen.queryByText(/pass|fail|verdict/i)).not.toBeInTheDocument()
+  })
+
+  const JUPITER_NOT_AVAILABLE = jupiterQuote({
+    available: false,
+    message: 'Jupiter quote not available.',
+    inAmount: null,
+    outAmount: null,
+    route: null,
+    limits: null,
+  })
+
+  const ourReason = {
+    quote: null,
+    error: { code: 'NO_ROUTE_FOUND', message: 'No route found between these tokens.' },
+  }
+
+  // The four 200 cases of SOLANADEXA-15 AC 13, with the texts that must come after the heading.
+  const headingCases: Array<[string, () => ComparisonAnswer, string[]]> = [
+    [
+      'ours.quote and a Jupiter quote',
+      () => comparisonAnswer(),
+      ['Raydium CLMM: SOL → USDC', 'Output amount: 212.345678'],
+    ],
+    [
+      'ours.quote and Jupiter quote not available.',
+      () => comparisonAnswer({ jupiter: JUPITER_NOT_AVAILABLE, difference: null }),
+      ['Raydium CLMM: SOL → USDC', 'Output amount: 212.345678'],
+    ],
+    [
+      'ours.error and a Jupiter quote',
+      () => comparisonAnswer({ ours: ourReason, difference: null }),
+      ['No route found between these tokens.'],
+    ],
+    [
+      'ours.error and Jupiter quote not available.',
+      () => comparisonAnswer({ ours: ourReason, jupiter: JUPITER_NOT_AVAILABLE, difference: null }),
+      ['No route found between these tokens.'],
+    ],
+  ]
+
+  it.each(headingCases)(
+    'SOLANADEXA-15 AC 13: with %s, the heading "Our quote" is shown once, above our part and before "Jupiter Metis"',
+    async (_, answer, ourParts) => {
+      stubApi(async () => jsonAnswer(200, answer()))
+      await pageReady('1.5')
+
+      await userEvent.click(compareButton())
+
+      const parts: HTMLElement[] = []
+      for (const text of ourParts) parts.push(await screen.findByText(text))
+      expectOurQuoteHeading(...parts)
+    },
+  )
+
+  it.each([
+    ['AMOUNT_NOT_VALID', 'Amount not valid.'],
+    ['SAME_TOKEN', 'Input and output token are the same.'],
+  ])('SOLANADEXA-15 AC 13: a 400 answer (%s) shows no "Our quote" heading', async (code, message) => {
+    stubApi(async () => jsonAnswer(400, { error: { code, message } }))
+    await pageReady('1.5')
+
+    await userEvent.click(compareButton())
+
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Our quote' })).not.toBeInTheDocument()
+  })
+
+  it('SOLANADEXA-15 AC 13: a 500 answer shows no "Our quote" heading', async () => {
+    stubApi(async () =>
+      jsonAnswer(500, { error: { code: 'INTERNAL_ERROR', message: 'Internal error.' } }),
+    )
+    await pageReady('1.5')
+
+    await userEvent.click(compareButton())
+
+    expect(await screen.findByText('Internal error.')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Our quote' })).not.toBeInTheDocument()
   })
 
   it('SOLANADEXA-15 AC 3: a limit that is not applied shows "not applied" and Jupiter\'s quote is still shown', async () => {
@@ -359,6 +447,8 @@ describe('ComparePage (architecture.md 9.5)', () => {
     await userEvent.click(compareButton())
 
     expect(await screen.findByText('Amount not valid.')).toBeInTheDocument()
+    // SOLANADEXA-15 AC 13: the page's own amount message shows no "Our quote" heading.
+    expect(screen.queryByRole('heading', { name: 'Our quote' })).not.toBeInTheDocument()
     expect(api.comparisonCalls()).toHaveLength(0)
   })
 
@@ -411,6 +501,7 @@ describe('ComparePage (architecture.md 9.5)', () => {
 
       expect(await screen.findByText('Comparison could not be loaded.')).toBeInTheDocument()
       expect(screen.queryByText('Jupiter Metis')).not.toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: 'Our quote' })).not.toBeInTheDocument()
       expect(screen.queryByText(QUICK_SEARCH_TEXT)).not.toBeInTheDocument()
       expect(screen.queryAllByRole('list')).toHaveLength(0)
     },
