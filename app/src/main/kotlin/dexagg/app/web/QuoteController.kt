@@ -8,7 +8,6 @@ import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
-import java.math.BigInteger
 
 /**
  * `GET /api/v1/quote?inputMint={address}&outputMint={address}&amount={digits}` (architecture.md 8.3, F-04):
@@ -32,7 +31,7 @@ class QuoteController(
         @RequestParam(name = "outputMint", required = false) outputMint: String?,
         @RequestParam(name = "amount", required = false) amount: String?,
     ): ResponseEntity<*> {
-        val parsedAmount = parseAmount(amount) ?: return ApiErrorCode.AMOUNT_NOT_VALID.toResponse()
+        val parsedAmount = parseAmountText(amount) ?: return ApiErrorCode.AMOUNT_NOT_VALID.toResponse()
         return when (val outcome = quoteService.quote(inputMint.orEmpty(), outputMint.orEmpty(), parsedAmount)) {
             QuoteOutcome.AmountNotValid -> ApiErrorCode.AMOUNT_NOT_VALID.toResponse()
             QuoteOutcome.TokenNotFound -> ApiErrorCode.TOKEN_NOT_FOUND.toResponse()
@@ -42,13 +41,6 @@ class QuoteController(
             QuoteOutcome.NotEnoughLiquidity -> ApiErrorCode.NOT_ENOUGH_LIQUIDITY.toResponse()
             is QuoteOutcome.Found -> ResponseEntity.ok(outcome.toQuoteResponse())
         }
-    }
-
-    /** The amount text of 8.3: 1 to 30 digits `0-9`. `null` when the text is missing or has another form. */
-    private fun parseAmount(text: String?): BigInteger? = if (text != null && AMOUNT_TEXT.matches(text)) BigInteger(text) else null
-
-    private companion object {
-        val AMOUNT_TEXT = Regex("[0-9]{1,30}")
     }
 }
 

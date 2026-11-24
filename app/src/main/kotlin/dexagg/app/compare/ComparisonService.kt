@@ -1,5 +1,6 @@
 package dexagg.app.compare
 
+import dexagg.app.web.parseAmountText
 import dexagg.core.market.ChainRules
 import dexagg.core.quote.QuoteOutcome
 import dexagg.core.quote.QuoteService
@@ -69,9 +70,6 @@ class ComparisonService(
         return ComparisonOutcome.Compared(ours, jupiter, differenceOf(ours, jupiter))
     }
 
-    /** The amount text of 8.3: 1 to 30 digits `0-9`. `null` when it is missing or has another form. */
-    private fun parseAmountText(text: String?): BigInteger? = if (text != null && AMOUNT_TEXT.matches(text)) BigInteger(text) else null
-
     /**
      * Jupiter's part: no call when a mint is missing or is not a valid Solana address, because Jupiter cannot
      * answer that either (8.5.2 rule 3).
@@ -110,7 +108,6 @@ class ComparisonService(
     }
 
     private companion object {
-        val AMOUNT_TEXT = Regex("[0-9]{1,30}")
         val HUNDRED: BigDecimal = BigDecimal(100)
         const val DIFFERENCE_SCALE = 2
     }
