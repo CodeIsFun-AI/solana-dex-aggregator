@@ -112,10 +112,11 @@ class NetworkAddressesTest {
 
     /** The `src/main/kotlin` folder of this module; the test may run from the module or the repository root. */
     private fun sourceDir(): File {
-        var folder: File? = File(System.getProperty("user.dir"))
+        val table = "dexagg/solana/dex/keys/NetworkAddresses.kt"
+        var folder: File? = File(System.getProperty("user.dir")).absoluteFile
         while (folder != null) {
-            val main = File(folder, "src/main/kotlin/dexagg/solana/dex/keys/NetworkAddresses.kt")
-            if (main.isFile) return File(folder, "src/main/kotlin")
+            if (File(folder, "src/main/kotlin/$table").isFile) return File(folder, "src/main/kotlin")
+            if (File(folder, "solana-dex/src/main/kotlin/$table").isFile) return File(folder, "solana-dex/src/main/kotlin")
             folder = folder.parentFile
         }
         error("Cannot find src/main/kotlin from ${System.getProperty("user.dir")}")
