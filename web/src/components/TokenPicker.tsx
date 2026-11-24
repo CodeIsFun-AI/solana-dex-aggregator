@@ -1,9 +1,9 @@
 // The token picker (architecture.md 9.2, F-03).
 import { useRef, useState, type FormEvent } from 'react'
-import { ApiError } from '../api/client'
 import { searchTokens, type Token } from '../api/tokens'
 
 const NO_MATCH_TEXT = 'No matching tokens.'
+const LOAD_FAILED_TEXT = 'Tokens could not be loaded.'
 
 export interface TokenPickerProps {
   /** Label of the input, so the parent can tell its two pickers apart. */
@@ -22,6 +22,7 @@ export function TokenPicker({ label, onPick }: TokenPickerProps) {
   const [text, setText] = useState('')
   const [results, setResults] = useState<Token[] | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [picked, setPicked] = useState<Token | null>(null)
 
   // Number of the latest search or pick. An older answer is ignored.
@@ -30,15 +31,20 @@ export function TokenPicker({ label, onPick }: TokenPickerProps) {
   async function search(event: FormEvent) {
     event.preventDefault()
     const mine = ++latest.current
-    try {
-      const tokens = await searchTokens(text)
-      if (mine !== latest.current) return
-      setResults(tokens)
+    const outcome = await searchTokens(text)
+    if (mine !== latest.current) return
+    if (outcome.kind === 'tokens') {
+      setResults(outcome.tokens)
       setErrorMessage(null)
-    } catch (error) {
-      if (mine !== latest.current) return
+      setLoadFailed(false)
+    } else if (outcome.kind === 'error') {
       setResults(null)
-      setErrorMessage(error instanceof ApiError ? error.message : null)
+      setErrorMessage(outcome.message)
+      setLoadFailed(false)
+    } else {
+      setResults(null)
+      setErrorMessage(null)
+      setLoadFailed(true)
     }
   }
 
@@ -47,6 +53,7 @@ export function TokenPicker({ label, onPick }: TokenPickerProps) {
     setPicked(token)
     setResults(null)
     setErrorMessage(null)
+    setLoadFailed(false)
     onPick(token)
   }
 
@@ -62,6 +69,7 @@ export function TokenPicker({ label, onPick }: TokenPickerProps) {
         <button type="submit">Search</button>
       </form>
       {errorMessage !== null && <p>{errorMessage}</p>}
+      {loadFailed && <p>{LOAD_FAILED_TEXT}</p>}
       {results !== null && results.length === 0 && <p>{NO_MATCH_TEXT}</p>}
       {results !== null && results.length > 0 && (
         <ul>
