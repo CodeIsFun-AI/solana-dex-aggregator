@@ -1,0 +1,21 @@
+{
+  "name": "solana-dex-aggregator-devnet-setup",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Devnet test set setup tool of the Solana DEX aggregator (ADR-021, architecture.md 13.7)",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "test": "vitest run",
+    "setup": "tsx src/main.ts"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "vitest": "5.1.1"
+  }
+}
