@@ -1,5 +1,6 @@
 package dexagg.solana.dex.raydium.cpmm
 
+import dexagg.solana.dex.keys.NetworkAddresses
 import dexagg.solana.dex.keys.ProgramIds
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.pool.BuildContext
@@ -28,14 +29,19 @@ data class RaydiumCpmmStatic(
  * Reserves are the vault amounts minus the fees owed (protocol, fund, creator). Every function gives `null` or a
  * failure for broken data; none of them throws for bad chain data.
  */
-object RaydiumCpmmAdapter : DexAdapter {
+internal class RaydiumCpmmNetworkAdapter(
+    private val addresses: NetworkAddresses,
+) : DexAdapter {
     override val dexName: String = "Raydium CPMM"
-    override val programId: Pubkey = Pubkey.fromBase58("CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C")
+    override val programId: Pubkey = addresses.raydiumCpmm
     override val discovery: PoolDiscovery =
         PoolDiscovery(CpmmLayout.POOL_SIZE, CpmmLayout.POOL_TAG, CpmmLayout.KEYS_OFFSET, CpmmLayout.KEYS_LENGTH)
 
-    private const val SWAP_DISABLED_BIT = 4
-    private val DENOMINATOR = BigInteger.valueOf(1_000_000)
+    private companion object {
+        const val SWAP_DISABLED_BIT = 4
+    }
+
+    private val denominator = BigInteger.valueOf(1_000_000)
 
     private fun isPool(account: SolanaAccount): Boolean =
         account.owner == programId &&
@@ -112,7 +118,7 @@ object RaydiumCpmmAdapter : DexAdapter {
         val tradeFeeRate = CpmmLayout.u64(config.data, CpmmLayout.CONFIG_TRADE_FEE_RATE)
         val creatorFeeRate = CpmmLayout.u64(config.data, CpmmLayout.CONFIG_CREATOR_FEE_RATE)
         val appliedCreatorRate = if (enableCreatorFee) creatorFeeRate else BigInteger.ZERO
-        if (tradeFeeRate + appliedCreatorRate > DENOMINATOR) {
+        if (tradeFeeRate + appliedCreatorRate > denominator) {
             return BuildResult.Failed("The fee rates $tradeFeeRate and $appliedCreatorRate are not valid.")
         }
         val vault0 = vaultAmount(accounts[static.vaultA], static.mintA) ?: return failVault("vault A")
@@ -191,3 +197,9 @@ object RaydiumCpmmAdapter : DexAdapter {
         return PriceFraction(reserve1, reserve0)
     }
 }
+
+/**
+ * The Raydium CPMM adapter of mainnet, for callers that have not chosen a network yet. A service run takes the
+ * adapter of its network from [dexagg.solana.dex.pool.DexAdapters] (architecture.md 13.2).
+ */
+object RaydiumCpmmAdapter : DexAdapter by RaydiumCpmmNetworkAdapter(NetworkAddresses.MAINNET)

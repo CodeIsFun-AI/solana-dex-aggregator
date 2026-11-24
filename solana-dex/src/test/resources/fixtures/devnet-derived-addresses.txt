@@ -1,0 +1,22 @@
+# Addresses derived with the official DEX SDKs for the devnet table (architecture.md 13.2, SOLANADEXA-88).
+#
+# Source: made on 2026-11-25 with a Node.js 22 script using these packages:
+#   @raydium-io/raydium-sdk-v2 0.2.85-alpha  getPdaTickArrayAddress(programId, pool, startIndex)
+#   @orca-so/whirlpools-sdk 0.22.0           PDAUtil.getTickArray(programId, whirlpool, startIndex)
+#   @meteora-ag/dlmm 1.9.14                  deriveBinArray(lbPair, index, programId)
+#   @solana/web3.js 1.99.0
+# The devnet program addresses are those of architecture.md 13.2. The pool is the same key for every DEX, so
+# the derivation only differs by program and seed.
+pool=So11111111111111111111111111111111111111112
+clmm.program=DRayAUgENGQBKVaX8owNhgzkEDyoHTGVEGHVJT1E9pfH
+clmm.tickArray.startIndex=-24000
+clmm.tickArray.address=CckcrPFQzVkn3TvJnejLkiSmHugxtqCt8qQpiAFVMmhk
+clmm.bitmapExtension.address=HoRwsJNAkm2igPzQuLvM1xZfugHCm4aDb3fdZSrttxiW
+whirlpools.program=whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc
+whirlpools.tickArray.startIndex=-23640
+whirlpools.tickArray.address=FuANoqFjyHAYggMJZ7WPmTgEchQgamupwnEFBgvrqwXx
+whirlpools.oracle.address=5sUfZjqEC7nYT54S5zp5UYxRQCFKgmiFX7zQGpqYjGhL
+dlmm.program=LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo
+dlmm.binArray.index=0
+dlmm.binArray.address=AjVFJsRVpyJkUSr9ArzNugfZCp2CKwjA5yQMmMc8FTGF
+dlmm.bitmapExtension.address=82KEXfQ8oMkoXVVx5q7UYShznWvSN4LVWH3Z7bKHhrGQ

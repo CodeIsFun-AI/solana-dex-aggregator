@@ -1,8 +1,11 @@
 package dexagg.solana.indexer.balance
 
+import dexagg.solana.dex.keys.Network
+import dexagg.solana.dex.keys.NetworkAddresses
 import dexagg.solana.dex.keys.ProgramIds
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.pool.DexAdapter
+import dexagg.solana.dex.pool.DexAdapters
 import dexagg.solana.dex.pool.PoolKeys
 import dexagg.solana.dex.raydium.amm.RaydiumAmmAdapter
 import dexagg.solana.dex.raydium.clmm.RaydiumClmmAdapter
@@ -147,6 +150,8 @@ class BalanceReaderIntegrationTest {
         checkInterval: Duration = Duration.ofSeconds(60),
         sweepTime: Duration = Duration.ofHours(24),
         sweepTick: Duration = Duration.ofMillis(100),
+        dexAdapters: List<DexAdapter> = adapters,
+        network: Network = Network.MAINNET,
     ): BalanceReader {
         queue = ReadQueue(recording, clock)
         queue.start()
@@ -168,11 +173,12 @@ class BalanceReaderIntegrationTest {
             tokenData,
             saver,
             clock,
-            adapters,
+            dexAdapters,
             anchors,
             sweepTime,
             checkInterval,
             sweepTick,
+            network = network,
         ).also { reader = it }
     }
 
@@ -870,6 +876,24 @@ class BalanceReaderIntegrationTest {
         assertEquals(
             setOf(custom.toBase58(), BalanceReader.WRAPPED_SOL.toBase58()),
             recording.vaultScans.map { it.second }.toSet(),
+        )
+    }
+
+    @Test
+    fun `13_2 the balance reader takes the vault authorities of the network it is given`() {
+        val devnet = NetworkAddresses.DEVNET
+        putMint(BalanceReader.WRAPPED_SOL, 9)
+
+        val reader = newReader(emptyList(), dexAdapters = DexAdapters.of(Network.DEVNET), network = Network.DEVNET)
+        reader.runFirstPass()
+
+        assertEquals(
+            setOf(
+                devnet.raydiumAmmVaultAuthority.toBase58(),
+                devnet.raydiumCpmmVaultAuthority.toBase58(),
+            ),
+            recording.vaultScans.map { it.first }.toSet(),
+            "the token-account calls go to the devnet authorities, not the mainnet ones (architecture.md 13.2)",
         )
     }
 

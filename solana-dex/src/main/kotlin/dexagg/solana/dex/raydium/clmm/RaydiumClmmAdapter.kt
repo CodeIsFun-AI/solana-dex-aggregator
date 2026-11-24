@@ -1,5 +1,7 @@
 package dexagg.solana.dex.raydium.clmm
 
+import dexagg.solana.dex.keys.Network
+import dexagg.solana.dex.keys.NetworkAddresses
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.pool.BuildContext
 import dexagg.solana.dex.pool.BuildResult
@@ -28,6 +30,7 @@ data class RaydiumClmmStatic(
 /**
  * The adapter of Raydium CLMM (architecture.md 6.4 and 6.5). Mint A is token 0, mint B is token 1.
  * [nextTickArrays] is how many initialized tick arrays [liveAccounts] names in each direction (default 3).
+ * [network] decides the program address and every address derived from it (architecture.md 13.2).
  *
  * It decodes the accounts, names the live accounts, and builds the pool with the plain exact-input swap of the
  * program (ADR-017). [spotPrice] gives the price from the square root price.
@@ -35,13 +38,14 @@ data class RaydiumClmmStatic(
  */
 class RaydiumClmmAdapter(
     private val nextTickArrays: Int = DEFAULT_NEXT_TICK_ARRAYS,
+    private val network: Network = Network.MAINNET,
 ) : DexAdapter {
     init {
         require(nextTickArrays >= 0) { "The number of next tick arrays cannot be negative: $nextTickArrays." }
     }
 
     override val dexName: String = "Raydium CLMM"
-    override val programId: Pubkey = PROGRAM_ID
+    override val programId: Pubkey = NetworkAddresses.of(network).raydiumClmm
     override val discovery: PoolDiscovery =
         PoolDiscovery(ClmmLayout.POOL_SIZE, ClmmLayout.POOL_TAG, ClmmLayout.KEYS_OFFSET, ClmmLayout.KEYS_LENGTH)
 
@@ -222,8 +226,5 @@ class RaydiumClmmAdapter(
 
         /** How many initialized tick arrays are read in each direction (architecture.md 6.5). */
         const val DEFAULT_NEXT_TICK_ARRAYS = 3
-
-        /** The Raydium CLMM program address. */
-        val PROGRAM_ID: Pubkey = Pubkey.fromBase58("CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK")
     }
 }
