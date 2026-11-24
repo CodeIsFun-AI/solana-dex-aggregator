@@ -45,6 +45,13 @@ function deferredResponse() {
   return { promise, resolve, reject }
 }
 
+/** Checks that the search box has its given name as visible text, tied to the box (PD-43). */
+function expectVisibleName(name: string) {
+  const label = screen.getByText(name, { selector: 'label' })
+  const box = screen.getByRole('textbox', { name })
+  expect(box).toHaveAttribute('id', label.getAttribute('for'))
+}
+
 function tokensAnswer(tokens: Array<{ mint: string; symbol: string; decimals: number }>) {
   return new Response(JSON.stringify({ tokens }), {
     status: 200,
@@ -55,6 +62,40 @@ function tokensAnswer(tokens: Array<{ mint: string; symbol: string; decimals: nu
 describe('TokenPicker (architecture.md 9.2)', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it('SOLANADEXA-14 AC 11: the given name is visible text before a search, with results, after a pick, and after a failed search', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(tokensAnswer([{ mint: MINT_A, symbol: 'USDC', decimals: 6 }]))
+        .mockRejectedValueOnce(new TypeError('Failed to fetch')),
+    )
+    render(<TokenPicker label="Input token" onPick={vi.fn()} />)
+
+    expectVisibleName('Input token')
+
+    await userEvent.type(screen.getByLabelText('Input token'), 'USDC{Enter}')
+    await screen.findByRole('listitem')
+    expectVisibleName('Input token')
+
+    await userEvent.click(screen.getByRole('button', { name: `USDC ${MINT_A}` }))
+    expectVisibleName('Input token')
+
+    await userEvent.type(screen.getByLabelText('Input token'), 'X{Enter}')
+    expect(await screen.findByText('Tokens could not be loaded.')).toBeInTheDocument()
+    expectVisibleName('Input token')
+  })
+
+  it('SOLANADEXA-14 AC 11: an error answer keeps the given name visible', async () => {
+    fakeApi(404, { error: { code: 'TOKEN_NOT_FOUND', message: 'Token not found.' } })
+    render(<TokenPicker label="Output token" onPick={vi.fn()} />)
+
+    await userEvent.type(screen.getByLabelText('Output token'), `${MINT_A}{Enter}`)
+
+    expect(await screen.findByText('Token not found.')).toBeInTheDocument()
+    expectVisibleName('Output token')
   })
 
   it('SOLANADEXA-12 AC 5: several matches are listed in API order, each with symbol and full mint', async () => {
