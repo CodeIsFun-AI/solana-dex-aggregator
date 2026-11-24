@@ -341,6 +341,62 @@ class RpcProviderPoolIntegrationTest {
     }
 
     @Test
+    fun `SOLANADEXA-111 - every provider skipped by max-accounts names each one, its limit, and the addresses`() {
+        val pool = pool(maxAccountsByName = mapOf("F1" to 10, "F2" to 10, "P" to 10))
+        val eleven = (1..11).map { address(it) }
+        val failure = assertFailsWith<NoProviderAvailableException> { pool.getMultipleAccounts(eleven) }
+
+        assertTrue(failure.errors.isEmpty())
+        assertEquals(listOf("F1", "F2", "P"), failure.skippedByMaxAccounts)
+        val message = failure.message!!
+        assertTrue("'F1' (limit 10)" in message, message)
+        assertTrue("'F2' (limit 10)" in message, message)
+        assertTrue("'P' (limit 10)" in message, message)
+        assertTrue("11 addresses" in message, message)
+        assertFalse("no provider was up" in message, message)
+        assertFalse(message.contains(f1.url.toString()), message)
+        assertEquals(0, f1.total() + f2.total() + paid.total())
+        assertTrue(pool.isUp("F1") && pool.isUp("F2") && pool.isUp("P"))
+    }
+
+    @Test
+    fun `SOLANADEXA-111 - tried and skipped providers are named with their true reasons`() {
+        val pool = pool(maxAccountsByName = mapOf("F2" to 10))
+        f1.mode = FakeRpcMode.DOWN
+        paid.mode = FakeRpcMode.DOWN
+        val eleven = (1..11).map { address(it) }
+
+        val failure = assertFailsWith<NoProviderAvailableException> { pool.getMultipleAccounts(eleven) }
+
+        assertEquals(listOf("F1", "P"), failure.errors.map { it.providerName })
+        assertEquals(listOf("F2"), failure.skippedByMaxAccounts)
+        val message = failure.message!!
+        assertTrue("'F1' HTTP_STATUS" in message, message)
+        assertTrue("'P' HTTP_STATUS" in message, message)
+        assertTrue("'F2' (limit 10)" in message, message)
+        assertTrue("11 addresses" in message, message)
+        assertFalse("no provider was up" in message, message)
+        assertFalse(message.contains(f2.url.toString()), message)
+        assertEquals(0, f2.total(), "the skipped provider gets no request")
+    }
+
+    @Test
+    fun `SOLANADEXA-111 - all providers down and none tried says no provider was up`() {
+        val pool = pool()
+        f1.mode = FakeRpcMode.DOWN
+        f2.mode = FakeRpcMode.DOWN
+        paid.mode = FakeRpcMode.DOWN
+        // The first call tries every provider and marks each one down.
+        assertFailsWith<NoProviderAvailableException> { pool.getSlot() }
+
+        val failure = assertFailsWith<NoProviderAvailableException> { pool.getSlot() }
+
+        assertTrue(failure.errors.isEmpty())
+        assertTrue(failure.skippedByMaxAccounts.isEmpty())
+        assertTrue("no provider was up" in failure.message!!, failure.message!!)
+    }
+
+    @Test
     fun `a skipped free provider does not stop the paid one from taking the call when the other free ones fail`() {
         val pool = pool(f1MaxAccounts = 10)
         f2.mode = FakeRpcMode.DOWN
