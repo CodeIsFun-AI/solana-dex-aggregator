@@ -6,8 +6,10 @@ import { freePort, RunningProcess, WebUiService } from './web-ui-service'
 
 // SOLANADEXA-29 — Web UI shell served by the backend (architecture.md 9.1, PD-28).
 // The jar is built with `./gradlew :app:bootJar` from a clean clone of the commit
-// under test and started from the outside on a free port. The pages are checked
-// in a real Chromium browser. Nothing calls mainnet or the owner's database.
+// under test and started from the outside with the web server but without the
+// indexer (technical-standards.md 10), on port 8080 when it is free so the Vite
+// dev server proxy can reach it. The pages are checked in a real Chromium browser.
+// Nothing calls mainnet or the owner's database.
 
 const TITLE = 'Solana DEX Aggregator'
 const LINKS: [text: string, path: string][] = [
@@ -28,7 +30,7 @@ test.describe.configure({ mode: 'serial' })
 
 test.beforeAll(async () => {
   test.setTimeout(20 * 60 * 1000)
-  service = new WebUiService()
+  service = new WebUiService({ preferredPort: 8080 })
   await service.start()
 })
 

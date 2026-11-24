@@ -1,8 +1,9 @@
 import { ChildProcess, spawn } from 'node:child_process'
-import { readdirSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CleanCheckout } from '../gradle-build/gradle-build'
+import { CleanCheckout, run } from '../gradle-build/gradle-build'
 
 /** A free local TCP port. */
 export async function freePort(): Promise<number> {
@@ -13,6 +14,19 @@ export async function freePort(): Promise<number> {
       const address = server.address()
       const port = typeof address === 'object' && address ? address.port : 0
       server.close(() => resolvePort(port))
+    })
+  })
+}
+
+/** The given port when it is free, otherwise a free local TCP port. */
+async function portOrFree(preferred: number): Promise<number> {
+  return new Promise((resolvePort, reject) => {
+    const server = createServer()
+    server.once('error', () => {
+      server.close(() => freePort().then(resolvePort, reject))
+    })
+    server.listen(preferred, '127.0.0.1', () => {
+      server.close(() => resolvePort(preferred))
     })
   })
 }
@@ -63,18 +77,27 @@ export class RunningProcess {
 }
 
 /**
- * The service jar of a clean checkout of the commit under test, built with
- * `./gradlew :app:bootJar` and started from the outside with `java -jar` on a
- * free port (technical-standards.md 10). The database points to a closed port
- * (never the owner's database) and Flyway is off.
+ * The service jar of a clean clone of the commit under test, started from the outside with the backend's web
+ * server but without the indexer (technical-standards.md 10, "Web page tests with the API answered in the
+ * browser"). QA's test-only main class is compiled against the jar and added through Spring Boot's
+ * PropertiesLauncher; no product file of the clone changes and the clone is thrown away. The database points to a
+ * closed port (never the owner's database) and Flyway is off: the page's API calls are answered in the browser
+ * network layer, so nothing reads the database or an RPC provider.
+ *
+ * Every web page spec uses this one helper. A new page spec does not copy the start code.
  */
 export class WebUiService {
   readonly checkout: CleanCheckout
   readonly jar: string
+  private readonly rootDir: string
+  private readonly pluginDir: string
+  private readonly preferredPort?: number
   private service?: RunningProcess
   baseUrl = ''
 
-  constructor() {
+  /** `preferredPort` is used when it is free; otherwise a free port is used. */
+  constructor(options: { preferredPort?: number } = {}) {
+    this.preferredPort = options.preferredPort
     this.checkout = new CleanCheckout()
     const build = this.checkout.gradle(':app:bootJar')
     if (build.code !== 0) throw new Error(`bootJar failed: ${build.output.slice(-4000)}`)
@@ -82,15 +105,35 @@ export class WebUiService {
     const jarName = readdirSync(libs).find((name) => name.endsWith('.jar') && !name.endsWith('-plain.jar'))
     if (!jarName) throw new Error('no service jar in app/build/libs')
     this.jar = join(libs, jarName)
+    this.rootDir = mkdtempSync(join(tmpdir(), 'dexagg-qa-web-'))
+    this.pluginDir = join(this.rootDir, 'plugin')
+    this.compilePlugin()
+  }
+
+  private compilePlugin(): void {
+    const source = join(__dirname, 'qa-plugin', 'dexagg', 'app', 'qa', 'WebUiTestApp.java')
+    const unpacked = join(this.rootDir, 'unpacked')
+    const classes = join(this.rootDir, 'classes')
+    for (const dir of [unpacked, classes, this.pluginDir]) mkdirSync(dir, { recursive: true })
+    const unpack = run('jar', ['xf', this.jar], unpacked)
+    if (unpack.code !== 0) throw new Error(`jar xf failed: ${unpack.output}`)
+    const classPath = `${join(unpacked, 'BOOT-INF', 'classes')}:${join(unpacked, 'BOOT-INF', 'lib', '*')}`
+    const compile = run('javac', ['-parameters', '-d', classes, '-cp', classPath, source], this.rootDir)
+    if (compile.code !== 0) throw new Error(`javac failed: ${compile.output}`)
+    const pack = run('jar', ['cf', join(this.pluginDir, 'qa-web-plugin.jar'), '-C', classes, '.'], this.rootDir)
+    if (pack.code !== 0) throw new Error(`jar cf failed: ${pack.output}`)
   }
 
   async start(): Promise<void> {
-    const port = await freePort()
+    const port = this.preferredPort === undefined ? await freePort() : await portOrFree(this.preferredPort)
     this.service = new RunningProcess(
       'java',
       [
-        '-jar',
+        `-Dloader.path=${this.pluginDir}`,
+        '-Dloader.main=dexagg.app.qa.WebUiTestApp',
+        '-cp',
         this.jar,
+        'org.springframework.boot.loader.launch.PropertiesLauncher',
         '--spring.datasource.url=jdbc:postgresql://127.0.0.1:1/qa-none',
         '--spring.flyway.enabled=false',
         '--dexagg.rpc.providers[0].name=free-a',
@@ -111,6 +154,8 @@ export class WebUiService {
 
   stop(): void {
     this.service?.stop()
+    this.service = undefined
+    rmSync(this.rootDir, { recursive: true, force: true })
     this.checkout.remove()
   }
 }

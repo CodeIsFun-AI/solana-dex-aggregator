@@ -1,6 +1,5 @@
 import { expect, Page, Route, test } from '@playwright/test'
-import { join } from 'node:path'
-import { QuotePageService } from './quote-page-service'
+import { WebUiService } from './web-ui-service'
 
 // SOLANADEXA-44 — Quote page in the web UI (architecture.md 8.3, 9.2, 9.3;
 // SOLANADEXA-14 AC 1 to 6, 9, 10; the web side of SOLANADEXA-12 AC 5, 7, 10, 11).
@@ -113,14 +112,14 @@ class FakeApi {
   }
 }
 
-let service: QuotePageService
+let service: WebUiService
 let failed = false
 
 test.describe.configure({ mode: 'serial' })
 
 test.beforeAll(async () => {
   test.setTimeout(20 * 60 * 1000)
-  service = new QuotePageService(join(__dirname, 'qa-plugin', 'dexagg', 'app', 'qa044', 'Qa044App.java'))
+  service = new WebUiService()
   await service.start()
 })
 
