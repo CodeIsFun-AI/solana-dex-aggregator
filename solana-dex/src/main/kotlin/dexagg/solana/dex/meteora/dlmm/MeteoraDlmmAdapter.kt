@@ -1,5 +1,7 @@
 package dexagg.solana.dex.meteora.dlmm
 
+import dexagg.solana.dex.keys.Network
+import dexagg.solana.dex.keys.NetworkAddresses
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.pool.BuildContext
 import dexagg.solana.dex.pool.BuildResult
@@ -27,7 +29,7 @@ data class MeteoraDlmmStatic(
 /**
  * The adapter of Meteora DLMM (architecture.md 6.4 and 6.5). Mint A is `token_x_mint`, mint B is `token_y_mint`.
  * [nextBinArrays] is how many bin arrays with liquidity [liveAccounts] names in each direction after the active one
- * (default 3).
+ * (default 3). [network] decides the program address and every address derived from it (architecture.md 13.2).
  *
  * This part decodes the accounts, names the live accounts, and builds the pool with the swap math
  * ([MeteoraDlmmMath]). [spotPrice] gives the price of the active bin.
@@ -35,13 +37,14 @@ data class MeteoraDlmmStatic(
  */
 class MeteoraDlmmAdapter(
     private val nextBinArrays: Int = DEFAULT_NEXT_BIN_ARRAYS,
+    private val network: Network = Network.MAINNET,
 ) : DexAdapter {
     init {
         require(nextBinArrays >= 0) { "The number of next bin arrays cannot be negative: $nextBinArrays." }
     }
 
     override val dexName: String = "Meteora DLMM"
-    override val programId: Pubkey = PROGRAM_ID
+    override val programId: Pubkey = NetworkAddresses.of(network).meteoraDlmm
     override val discovery: PoolDiscovery =
         PoolDiscovery(DlmmLayout.PAIR_SIZE, DlmmLayout.PAIR_TAG, DlmmLayout.KEYS_OFFSET, DlmmLayout.KEYS_LENGTH)
 
@@ -258,8 +261,5 @@ class MeteoraDlmmAdapter(
         /** The largest bin id the DLMM program allows (SDK 1.7.5); a bigger one is bad data and gives no price. */
         private const val MAX_BIN_ID_MAGNITUDE = 443_636
         private val PRICE_DIGITS = MathContext(30)
-
-        /** The Meteora DLMM program address. */
-        val PROGRAM_ID: Pubkey = Pubkey.fromBase58("LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo")
     }
 }

@@ -1,6 +1,7 @@
 package dexagg.solana.indexer
 
 import dexagg.core.market.MarketStore
+import dexagg.solana.dex.keys.Network
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.pool.DexAdapter
 import dexagg.solana.indexer.balance.BalanceReader
@@ -79,6 +80,8 @@ class Indexer(
     private val marketStore: MarketStore,
     private val clock: Clock,
     private val settings: IndexerSettings,
+    /** The network whose program addresses and vault authorities the parts use (architecture.md 13.2). */
+    private val network: Network = Network.MAINNET,
     /** How long the very first start waits before it scans a failed DEX again (7.8 step 2); fixed in code. */
     private val discoveryRetryDelay: Duration = Duration.ofMinutes(1),
 ) : AutoCloseable {
@@ -134,6 +137,7 @@ class Indexer(
             adapters = adapters,
             anchorMints = settings.anchorMints,
             sweepTime = settings.registrySweepTime,
+            network = network,
         )
 
     internal val discovery: DiscoveryService =

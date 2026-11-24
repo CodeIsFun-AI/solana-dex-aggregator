@@ -1,5 +1,7 @@
 package dexagg.solana.dex.orca.whirlpools
 
+import dexagg.solana.dex.keys.Network
+import dexagg.solana.dex.keys.NetworkAddresses
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.pool.BuildContext
 import dexagg.solana.dex.pool.BuildResult
@@ -30,6 +32,7 @@ data class OrcaWhirlpoolsStatic(
 /**
  * The adapter of Orca Whirlpools (architecture.md 6.4 and 6.5). Mint A is `token_mint_a`, mint B is `token_mint_b`.
  * [nextTickArrays] is how many tick arrays [liveAccounts] names in each direction after the current one (default 3).
+ * [network] decides the program address and every address derived from it (architecture.md 13.2).
  *
  * It decodes the accounts, names the live accounts, and builds the pool with the exact-input swap of the program
  * (static and adaptive fee, both tick array formats). [spotPrice] gives the price from the square root price.
@@ -37,13 +40,14 @@ data class OrcaWhirlpoolsStatic(
  */
 class OrcaWhirlpoolsAdapter(
     private val nextTickArrays: Int = DEFAULT_NEXT_TICK_ARRAYS,
+    private val network: Network = Network.MAINNET,
 ) : DexAdapter {
     init {
         require(nextTickArrays >= 0) { "The number of next tick arrays cannot be negative: $nextTickArrays." }
     }
 
     override val dexName: String = "Orca Whirlpools"
-    override val programId: Pubkey = PROGRAM_ID
+    override val programId: Pubkey = NetworkAddresses.of(network).orcaWhirlpools
     override val discovery: PoolDiscovery =
         PoolDiscovery(
             WhirlpoolLayout.POOL_SIZE,
@@ -211,8 +215,5 @@ class OrcaWhirlpoolsAdapter(
 
         /** The fee rate is in parts per million and must be below this (the program allows at most 60,000). */
         private const val MAX_FEE_RATE_EXCLUSIVE = 1_000_000
-
-        /** The Orca Whirlpools program address. */
-        val PROGRAM_ID: Pubkey = Pubkey.fromBase58("whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc")
     }
 }
