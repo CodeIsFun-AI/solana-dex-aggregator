@@ -32,7 +32,7 @@ data class RegistryPool(
     fun keys(): PoolKeys = PoolKeys(address, dex, mintA, mintB, vaultA, vaultB)
 
     /** The form that [dexagg.solana.indexer.store.IndexStore] saves. */
-    fun toStored(): StoredPool = StoredPool(address, dex, mintA, mintB, vaultA, vaultB, amountA, amountB, amountsReadAt, indexed)
+    fun toStored(): StoredPool = StoredPool(address, dex, mintA, mintB, vaultA, vaultB, amountA, amountB, amountsReadAt, indexed, spotPrice)
 }
 
 /** Receives one pool in compact form (see [PoolRegistry.forEachCompact]). `id` is the record number; amounts are unsigned 64-bit values. */
@@ -134,13 +134,17 @@ class PoolRegistry {
             }
         }
 
-    /** Puts a saved pool back, with its saved amounts and indexed flag. Returns false (nothing changes) if its address is known. */
+    /**
+     * Puts a saved pool back, with its saved amounts, spot price, and indexed flag (architecture.md 7.10, ADR-024).
+     * Returns false (nothing changes) if its address is known.
+     */
     fun restore(pool: StoredPool): Boolean =
         lock.write {
             val key = RecordStore.Key.of(pool.address.toBytes())
             if (find(key) >= 0) return@write false
             val id = insert(PoolKeys(pool.address, pool.dex, pool.mintA, pool.mintB, pool.vaultA, pool.vaultB), key)
             writeAmounts(id, pool.amountA, pool.amountB, pool.amountsReadAt)
+            if (pool.spotPrice != null) spotPrices[id] = pool.spotPrice
             setFlag(id, FLAG_INDEXED, pool.indexed)
             true
         }

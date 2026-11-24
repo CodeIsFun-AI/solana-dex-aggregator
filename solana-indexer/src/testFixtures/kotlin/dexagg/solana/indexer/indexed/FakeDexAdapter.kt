@@ -60,7 +60,7 @@ class FakeDexAdapter(
     @Volatile
     var spotPriceOf: ((Pubkey, Pair<BigInteger, BigInteger>) -> PriceFraction?)? = null
 
-    override val discovery: PoolDiscovery = PoolDiscovery(POOL_ACCOUNT_SIZE, null, MINT_A, 64)
+    override val discovery: PoolDiscovery = PoolDiscovery(POOL_ACCOUNT_SIZE, null, MINT_A, KEYS_LENGTH)
 
     override fun decodePool(
         address: Pubkey,
@@ -117,10 +117,18 @@ class FakeDexAdapter(
         )
     }
 
+    /** The keys from the discovery slice: mint A, mint B, vault A, vault B. */
     override fun decodeKeys(
         address: Pubkey,
         slice: ByteArray,
-    ): PoolKeys? = null
+    ): PoolKeys? {
+        if (slice.size < KEYS_LENGTH) return null
+        val mintA = Pubkey.fromBytes(slice.copyOfRange(0, 32))
+        val mintB = Pubkey.fromBytes(slice.copyOfRange(32, 64))
+        val vaultA = Pubkey.fromBytes(slice.copyOfRange(64, 96))
+        val vaultB = Pubkey.fromBytes(slice.copyOfRange(96, 128))
+        return PoolKeys(address, dexName, mintA, mintB, vaultA, vaultB)
+    }
 
     override fun spotPrice(
         static: PoolStatic,
@@ -154,6 +162,9 @@ class FakeDexAdapter(
 
         /** The size of a pool account with two live accounts. */
         const val POOL_ACCOUNT_SIZE = LIVE_START + 2 * 32
+
+        /** The discovery slice holds mint A, mint B, vault A, and vault B. */
+        const val KEYS_LENGTH = 4 * 32
 
         /** The tag at the start of a fake pool account. */
         val TAG: ByteArray = "FAKEPOOL".toByteArray(Charsets.US_ASCII)

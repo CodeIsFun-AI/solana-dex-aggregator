@@ -43,7 +43,7 @@ class InMemoryIndexStore : IndexStore {
         check()
         updates.forEach { u ->
             pools.computeIfPresent(u.address) { _, p ->
-                p.copy(amountA = u.amountA, amountB = u.amountB, amountsReadAt = u.readAt)
+                p.copy(amountA = u.amountA, amountB = u.amountB, amountsReadAt = u.readAt, spotPrice = u.spotPrice)
             }
         }
     }

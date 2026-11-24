@@ -36,6 +36,14 @@ class TokenData(
     /** The number of tokens with known mint data. */
     val size: Int get() = tokens.size
 
+    /**
+     * Puts saved token data back at a restart (architecture.md 7.8 restart step 1). It notes nothing to the [saver]:
+     * the store already holds this token.
+     */
+    fun restore(token: StoredToken) {
+        tokens[token.mint] = token
+    }
+
     /** Puts the mint data of [mint], keeping a symbol that is already known, and notes it to the saver (7.10). */
     fun put(
         mint: Pubkey,
