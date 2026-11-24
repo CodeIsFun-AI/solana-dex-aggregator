@@ -51,6 +51,18 @@ val speedTest by tasks.registering(Test::class) {
     }
 }
 
+// Acceptance smoke test (SOLANADEXA-72): starts the three fake providers of the `acceptance` profile, a throwaway
+// PostgreSQL, and the service through `main` (the boot jar with the `acceptance` profile), then checks the REST API.
+// Run it with `./gradlew :app:acceptanceSmokeTest` (add `-PskipWeb` to skip the web UI build).
+val acceptanceSmokeTest by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Runs the acceptance smoke test (SOLANADEXA-72)."
+    dependsOn(tasks.named("testClasses"), tasks.named("bootJar"))
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("dexagg.app.acceptance.AcceptanceSmokeTestKt")
+    workingDir = rootProject.projectDir
+}
+
 // Web UI (ADR-006, technical-standards.md 11 and 12): `npm ci` and `npm run build` in `web/`, then
 // `web/dist` goes into the static resources of the jar. `-PskipWeb` skips this. `npm` comes from the PATH.
 val webDir = rootProject.layout.projectDirectory.dir("web")
