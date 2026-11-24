@@ -79,6 +79,7 @@ class PriceRunner(
     private val book = PriceBook(registry, anchorMints, liquidityLimitUsd, decimals)
     private val runLock = Any()
     private var executor: ScheduledExecutorService? = null
+    private var stopped = false
     private var lastCount = -1
 
     /** The tokens with a price after the last run, the anchor mints at start. */
@@ -126,26 +127,37 @@ class PriceRunner(
     /** The tokens with a price after the last run, the anchor mints at start. */
     internal fun pricedTokens(): Set<Pubkey> = pricedTokens
 
-    /** Starts the runs on their own thread. */
+    /**
+     * Starts the runs on their own thread. Once. A runner that was stopped before, or that starts while another
+     * thread stops it, starts nothing: `stop()` ends every schedule (architecture.md 7.1).
+     */
     @Synchronized
     fun start() {
-        check(executor == null) { "The price runner was already started." }
+        check(executor == null && !stopped) { "The price runner was already started or stopped." }
         val scheduler = Executors.newSingleThreadScheduledExecutor { task -> Thread(task, "price-book").apply { isDaemon = true } }
         executor = scheduler
         scheduler.scheduleWithFixedDelay(::scheduledRun, 0, priceInterval.toMillis(), TimeUnit.MILLISECONDS)
     }
 
-    /** Ends the runs. */
+    /**
+     * Ends the runs. A `start()` after it starts nothing. When a run is in progress, it returns only after that run
+     * ends, so no run happens after it returns.
+     */
     @Synchronized
     fun stop() {
+        stopped = true
         val scheduler = executor ?: return
+        executor = null
         scheduler.shutdownNow()
         scheduler.awaitTermination(STOP_WAIT_SECONDS, TimeUnit.SECONDS)
+        // Wait for a run that already started; no new run can start now.
+        synchronized(runLock) {}
     }
 
     override fun close() = stop()
 
     private fun scheduledRun() {
+        if (stopped) return
         try {
             runOnce()
         } catch (e: Exception) {
