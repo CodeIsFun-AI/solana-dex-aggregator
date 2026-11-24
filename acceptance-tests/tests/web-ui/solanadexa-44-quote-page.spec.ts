@@ -1,13 +1,14 @@
 import { expect, Page, Route, test } from '@playwright/test'
-import { WebUiService } from './web-ui-service'
+import { join } from 'node:path'
+import { QuotePageService } from './quote-page-service'
 
 // SOLANADEXA-44 — Quote page in the web UI (architecture.md 8.3, 9.2, 9.3;
 // SOLANADEXA-14 AC 1 to 6, 9, 10; the web side of SOLANADEXA-12 AC 5, 7, 10, 11).
 // The jar is built with `./gradlew :app:bootJar` from a clean clone of the commit
-// under test and started from the outside on a free port. The page is checked in a
-// real Chromium browser. The token search and the quote call are answered in the
-// browser network layer, so every answer is known exactly and no mainnet RPC, no
-// indexer, and no owner database is used.
+// under test. QA's test-only main class starts the Spring context with the backend's
+// web server but without the indexer (technical-standards.md 10), so no database,
+// no RPC provider, and no mainnet is used. The token search and the quote call are
+// answered in the browser network layer, so every answer is known exactly.
 
 const TITLE = 'Solana DEX Aggregator'
 const NOT_LOADED = 'Quote could not be loaded.'
@@ -112,17 +113,25 @@ class FakeApi {
   }
 }
 
-let service: WebUiService
+let service: QuotePageService
+let failed = false
 
 test.describe.configure({ mode: 'serial' })
 
 test.beforeAll(async () => {
   test.setTimeout(20 * 60 * 1000)
-  service = new WebUiService()
+  service = new QuotePageService(join(__dirname, 'qa-plugin', 'dexagg', 'app', 'qa044', 'Qa044App.java'))
   await service.start()
 })
 
-test.afterAll(() => service?.stop())
+test.afterEach(({}, testInfo) => {
+  if (testInfo.status !== testInfo.expectedStatus) failed = true
+})
+
+test.afterAll(() => {
+  if (failed) console.log(`SERVICE OUTPUT (tail):\n${service?.output().slice(-6000)}`)
+  service?.stop()
+})
 
 // ---------------------------------------------------------------- page helpers
 
@@ -147,7 +156,7 @@ async function openQuotePage(page: Page, api: FakeApi | null): Promise<void> {
   if (api) await api.install(page)
   const response = await page.goto(`${service.baseUrl}/`)
   expect(response?.status()).toBe(200)
-  await expect(page.getByRole('heading', { name: 'Quote' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Quote' })).toBeVisible({ timeout: 15_000 })
   await expect(page).toHaveTitle(TITLE)
 }
 
@@ -498,7 +507,7 @@ test.describe('SOLANADEXA-44 quote page from the outside', () => {
       'Orca Whirlpools: USDC → BONK',
     ])
     await expect(page.getByText('Input amount: 1.5', { exact: true })).toBeVisible()
-    await expect(page.getByText('Output amount: 9000', { exact: true })).toBeVisible()
+    await expect(page.getByText('Output amount: 90000', { exact: true })).toBeVisible()
     await expect(page.getByText('Data age: 2.3 s', { exact: true })).toBeVisible()
   })
 

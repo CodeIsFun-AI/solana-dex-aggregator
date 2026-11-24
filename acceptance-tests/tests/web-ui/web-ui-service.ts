@@ -104,6 +104,11 @@ export class WebUiService {
     await this.service.waitFor(() => /Started \S+ in /.test(this.service!.output()), 120_000, 'the service did not start')
   }
 
+  /** The output of the running service, for diagnostics when a test fails. */
+  output(): string {
+    return this.service?.output() ?? ''
+  }
+
   stop(): void {
     this.service?.stop()
     this.checkout.remove()
