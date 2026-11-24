@@ -1,0 +1,38 @@
+# Settings of the acceptance run (technical-standards.md 10). QA starts the service with this profile:
+# `./gradlew :app:bootRun --args='--spring.profiles.active=acceptance'`.
+#
+# The three providers point to the fake Solana RPC servers in `acceptance-tests/fixtures/`, one fake per provider.
+# QA starts each fake on the ports below, with the snapshot `acceptance-tests/fixtures/indexing.json`
+# (see `acceptance-tests/README.md`). The times are short so that the first indexing ends within 30 seconds.
+#
+# No secret and no real provider address is here.
+dexagg:
+  rpc:
+    providers:
+      - name: free-1
+        kind: FREE
+        url: http://127.0.0.1:18001
+        ws-url: ws://127.0.0.1:18101
+      - name: free-2
+        kind: FREE
+        url: http://127.0.0.1:18002
+        ws-url: ws://127.0.0.1:18102
+      - name: paid
+        kind: PAID
+        url: http://127.0.0.1:18003
+        ws-url: ws://127.0.0.1:18103
+  indexing:
+    liquidity-limit-usd: 10000
+    full-read-time: 1m
+    price-interval: 2s
+    discovery-interval: 10m
+    registry-sweep-time: 10m
+
+# A throwaway database: the acceptance run starts empty, so every run is a very first start.
+# QA overrides these values on the command line, for example
+# `--spring.datasource.url=jdbc:postgresql://<host>:<port>/<database>`.
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/dexagg_acceptance
+    username: postgres
+    password: postgres
