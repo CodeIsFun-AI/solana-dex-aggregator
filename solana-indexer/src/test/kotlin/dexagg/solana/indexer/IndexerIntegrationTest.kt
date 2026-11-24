@@ -638,12 +638,20 @@ class IndexerIntegrationTest {
         val x = mint(9)
         val source = newPool(anchor, x)
         val indexed = newPool(x, anchor)
+        // A second pool whose token Y has no price. The step-3 run names its pool account as a source candidate (7.5),
+        // at priority 3 and with no data slice, after the "New price" read was queued. Holding that read shows that the
+        // queue has sent the priority-3 work that step 3 queued before it.
+        val y = mint(9)
+        val candidate = newPool(anchor, y)
         putVaultAmount(source.vaultA, 2_000_000_000L)
         putVaultAmount(source.vaultB, 0)
         putPoolAccount(source, marker = 1)
         putVaultAmount(indexed.vaultA, 222L)
         putVaultAmount(indexed.vaultB, 20_000_000_000L)
         putPoolAccount(indexed, marker = 1)
+        putVaultAmount(candidate.vaultA, 2_000_000_000L)
+        putVaultAmount(candidate.vaultB, 5L)
+        putPoolAccount(candidate, marker = 2)
         val store = restartStore()
         seedRestart(
             store,
@@ -656,17 +664,34 @@ class IndexerIntegrationTest {
             spotPrice = PriceFraction(BigInteger.ONE, BigInteger.ONE),
         )
         seedRestart(store, indexed, x, anchor, BigInteger.valueOf(111L), BigInteger.valueOf(20_000_000_000L), indexed = true)
+        seedRestart(
+            store,
+            candidate,
+            anchor,
+            y,
+            BigInteger.valueOf(2_000_000_000L),
+            BigInteger.valueOf(5L),
+            indexed = false,
+            spotPrice = null,
+        )
 
+        val fence = HeldReadRpc(recording, candidate.address)
         val indexer =
             newIndexer(
                 anchors = listOf(anchor),
                 stream = FakeStream(),
                 store = store,
+                rpc = fence,
                 priceInterval = Duration.ofMillis(PRICE_INTERVAL_MILLIS),
+                // One worker sends one call at a time, in priority order, so the calls go out in the order they queued.
+                readConcurrency = 1,
             )
         indexer.start()
         waitFor("the restart step-3 run") { indexer.priceRunner.runCount >= 1 }
         assertTrue(indexer.priceRunner.pricedTokens().contains(x), "the step-3 run priced X from the saved data")
+        // The candidate's call holds no data slice, so it goes in a later call than the "New price" read (slice 64..72),
+        // which step 3 queued first. When the candidate's call arrives, every priority-3 read of step 3 has gone out.
+        assertTrue(fence.arrived.await(30, TimeUnit.SECONDS), "the step-3 source candidate was not read")
         // Two later price runs pass. The step-3 run named X as priced before, so none of them reads the X vaults.
         waitFor("two price runs after step 3") { indexer.priceRunner.runCount >= 3 }
 
@@ -676,7 +701,8 @@ class IndexerIntegrationTest {
         val xOnlyReads = recording.calls.filter { !it.hasClock && it.slice != null && it.addresses.all { a -> a in xVaults } }
         assertTrue(xOnlyReads.isEmpty(), "a New price read of an X vault went out after restart step 3: ${xOnlyReads.map { it.addresses }}")
 
-        // The catch-up read the X vault, so the test would see a read of it if one went out.
+        // The catch-up reads the X vault with the Clock sysvar, so the test tells it apart from a "New price" read.
+        fence.release.countDown()
         waitFor("the X vault amount from the catch-up") { indexer.registry.get(indexed.address)?.amountA == BigInteger.valueOf(222L) }
     }
 
@@ -694,19 +720,26 @@ class IndexerIntegrationTest {
         seedRestart(store, source, anchor, y, BigInteger.valueOf(2_000_000_000L), null, indexed = false, spotPrice = null)
 
         // The source candidate's pool-account read waits, so the test can see the runs before its spot price is set.
+        // The stream start also waits: the price schedule starts only after it (7.8 restart step 4), so while the gate
+        // is shut, the step-3 run is the only run that can name the source candidate. So the arriving read proves the
+        // step-3 run named it, not a later price run.
+        val streamGate = CountDownLatch(1)
         val guard = HeldReadRpc(recording, source.address)
         val indexer =
             newIndexer(
                 anchors = listOf(anchor),
-                stream = FakeStream(),
+                stream = FakeStream { streamGate.await(30, TimeUnit.SECONDS) },
                 store = store,
                 rpc = guard,
                 priceInterval = Duration.ofMillis(PRICE_INTERVAL_MILLIS),
             )
         indexer.start()
-        assertTrue(guard.arrived.await(30, TimeUnit.SECONDS), "the source candidate's pool account was not read")
-        val runsBeforeRelease = indexer.priceRunner.runCount
-        waitFor("price runs while the source read waits") { indexer.priceRunner.runCount >= runsBeforeRelease + 2 }
+        assertTrue(guard.arrived.await(30, TimeUnit.SECONDS), "the step-3 run's source candidate was not read")
+        assertEquals(1L, indexer.priceRunner.runCount, "only the step-3 run can have named the source candidate")
+
+        // Let the price schedule start. Y stays unpriced while the source's spot price is not read.
+        streamGate.countDown()
+        waitFor("two price runs after step 3") { indexer.priceRunner.runCount >= 3 }
         assertFalse(indexer.priceRunner.pricedTokens().contains(y), "Y has no price after restart step 3")
 
         // The read sets the source's spot price; a later price round prices Y, and its vaults get the "New price" read.
@@ -1169,6 +1202,7 @@ class IndexerIntegrationTest {
         fullReadTime: Duration = Duration.ofMinutes(20),
         discoveryRetryDelay: Duration = Duration.ofMinutes(1),
         priceInterval: Duration = Duration.ofSeconds(60),
+        readConcurrency: Int = 6,
     ): Indexer {
         val created =
             Indexer(
@@ -1187,7 +1221,7 @@ class IndexerIntegrationTest {
                         registrySweepTime = Duration.ofHours(24),
                         priceInterval = priceInterval,
                         publishInterval = Duration.ofSeconds(1),
-                        readConcurrency = 6,
+                        readConcurrency = readConcurrency,
                     ),
                 discoveryRetryDelay = discoveryRetryDelay,
             )
