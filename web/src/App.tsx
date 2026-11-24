@@ -1,5 +1,6 @@
 // The web UI shell (architecture.md 9.1, PD-28): one link bar on every page, then the page.
 import type { ComponentType } from 'react'
+import { QuotePage } from './pages/QuotePage'
 import { StatsPage } from './pages/StatsPage'
 import { Link } from './routing/Link'
 import { pageFor, usePathname } from './routing/router'
@@ -12,7 +13,7 @@ interface Page {
 
 /** The pages and headings of architecture.md 9.1. */
 const pages: Readonly<Record<string, Page>> = {
-  '/': { heading: 'Quote' },
+  '/': { heading: 'Quote', content: QuotePage },
   '/compare': { heading: 'Jupiter comparison' },
   '/stats': { heading: 'Provider statistics', content: StatsPage },
 }
