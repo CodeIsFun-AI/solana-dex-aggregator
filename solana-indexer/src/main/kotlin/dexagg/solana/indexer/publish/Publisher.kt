@@ -64,7 +64,11 @@ class PublishedPool(
  * 4. builds a [MarketSnapshot] from the indexed pools and their tokens and publishes it into [marketStore].
  *
  * A pool whose entry is [IndexedPoolData.Failed] is not published. A pool whose token data is not known yet is not
- * published either, because a [Token] needs its symbol and decimals: this logs one warning line per missing token.
+ * published either, because a [Token] needs its symbol and decimals (7.7 "Token data"). A built pool always has that
+ * data, so a missing one is a defect: it logs one `WARN` line per token, once. A pool with no build yet may wait for
+ * it, for example until its catch-up reads the mints: this is expected, so it logs one `DEBUG` line per token, once,
+ * and never a `WARN` line. The two lines are counted apart, so a token first seen at `DEBUG` still gets its `WARN`
+ * line when a built pool later misses it.
  *
  * A data time never moves back (5.4 example): when a live session that confirmed a quiet pool is lost, the pool keeps
  * its last data time until it is read again. [lastDataTimes] holds the data time of each pool in the last snapshot for
@@ -101,8 +105,11 @@ class Publisher(
     /** The data time of each pool in the last snapshot: a data time never moves back (5.4 example). */
     private var lastDataTimes: Map<PoolId, Instant> = emptyMap()
 
-    /** Tokens warned about, so that a missing token data logs one line and not one per publish. */
+    /** Tokens of a built pool whose missing data logged its `WARN` line, so that it logs once and not per publish. */
     private val warnedMissingTokens = HashSet<String>()
+
+    /** Tokens of a pool with no build yet whose missing data logged its `DEBUG` line, so that it logs once. */
+    private val debuggedMissingTokens = HashSet<String>()
 
     init {
         require(!publishInterval.isNegative && !publishInterval.isZero) { "The publish interval must be above 0." }
@@ -153,7 +160,11 @@ class Publisher(
         for (view in currentViews) {
             when (val data = view.data) {
                 is IndexedPoolData.Built -> {
-                    if (!addToken(tokens, data.pool.tokenA) || !addToken(tokens, data.pool.tokenB)) continue
+                    if (!addToken(tokens, data.pool.tokenA, poolHasBuild = true) ||
+                        !addToken(tokens, data.pool.tokenB, poolHasBuild = true)
+                    ) {
+                        continue
+                    }
                     val dataTime = dataTimeOf(data.pool.id, view.changeWaits, data.readTime, sessions)
                     pools.add(PublishedPool(data.pool, data.pool.id, data.pool.dex, data.pool.tokenA, data.pool.tokenB, dataTime))
                     nextDataTimes[data.pool.id] = dataTime
@@ -165,7 +176,11 @@ class Publisher(
                     val id = PoolId(SolanaChainRules.CHAIN, view.address.toBase58())
                     val tokenA = TokenId(SolanaChainRules.CHAIN, saved.mintA.toBase58())
                     val tokenB = TokenId(SolanaChainRules.CHAIN, saved.mintB.toBase58())
-                    if (!addToken(tokens, tokenA) || !addToken(tokens, tokenB)) continue
+                    if (!addToken(tokens, tokenA, poolHasBuild = false) ||
+                        !addToken(tokens, tokenB, poolHasBuild = false)
+                    ) {
+                        continue
+                    }
                     pools.add(PublishedPool(null, id, saved.dex, tokenA, tokenB, null))
                 }
 
@@ -216,21 +231,37 @@ class Publisher(
         return if (previous != null && previous.isAfter(advanced)) previous else advanced
     }
 
-    /** Puts the token of [id] into [tokens]; false when its chain data is not known yet (6.2, 7.10). */
+    /**
+     * Puts the token of [id] into [tokens]; false when its chain data is not known yet (6.2, 7.10). [poolHasBuild]
+     * says whether the pool that needs it has a built `Pool`, which decides the log level of 7.7 "Token data".
+     */
     private fun addToken(
         tokens: MutableMap<TokenId, Token>,
         id: TokenId,
+        poolHasBuild: Boolean,
     ): Boolean {
         if (tokens.containsKey(id)) return true
         val mint = Pubkey.fromBase58OrNull(id.address) ?: return false
-        val stored = tokenData(mint) ?: return warnMissingToken(id)
+        val stored = tokenData(mint) ?: return logMissingToken(id, poolHasBuild)
         tokens[id] = Token(id, stored.symbol, stored.decimals)
         return true
     }
 
-    private fun warnMissingToken(id: TokenId): Boolean {
-        if (warnedMissingTokens.add(id.address)) {
-            log.warn("The token {} is not published: its chain data is not read yet.", id.address)
+    /**
+     * Logs the missing token data of [id] once, at the level 7.7 "Token data" asks for: a built pool always has the
+     * mint data, so a missing one is a defect and logs `WARN`; a pool with no build yet may wait for it, so it logs
+     * `DEBUG`. The two lines are counted apart: a `DEBUG` line does not hide a later `WARN` line.
+     */
+    private fun logMissingToken(
+        id: TokenId,
+        poolHasBuild: Boolean,
+    ): Boolean {
+        if (poolHasBuild) {
+            if (warnedMissingTokens.add(id.address)) {
+                log.warn("The token {} is not published: its chain data is not read yet.", id.address)
+            }
+        } else if (debuggedMissingTokens.add(id.address)) {
+            log.debug("The token {} is not published yet: its chain data is not read yet.", id.address)
         }
         return false
     }
