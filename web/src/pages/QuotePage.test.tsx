@@ -90,9 +90,40 @@ async function pageReady(amount: string) {
   if (amount !== '') await userEvent.type(screen.getByLabelText('Amount'), amount)
 }
 
+/** The three boxes, in page order, with the visible name each one must show (PD-43). */
+const BOX_NAMES = ['Input token', 'Output token', 'Amount'] as const
+
+/** Checks that each box has its name as visible text, tied to the box, and as its accessible name. */
+function expectVisibleBoxNames() {
+  for (const name of BOX_NAMES) {
+    const label = screen.getByText(name, { selector: 'label' })
+    const box = screen.getByRole('textbox', { name })
+    expect(box).toHaveAttribute('id', label.getAttribute('for'))
+  }
+}
+
 describe('QuotePage (architecture.md 9.3)', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it('SOLANADEXA-14 AC 11: the three boxes show their names before any pick and after both picks', async () => {
+    stubApi(async () => jsonAnswer(200, quoteAnswer()))
+    render(<QuotePage />)
+
+    expectVisibleBoxNames()
+    await pickBoth()
+    expectVisibleBoxNames()
+  })
+
+  it('SOLANADEXA-14 AC 11: each token box keeps its own name after the other token is picked', async () => {
+    stubApi(async () => jsonAnswer(200, quoteAnswer()))
+    render(<QuotePage />)
+
+    await pick('Input token', SOL)
+    expectVisibleBoxNames()
+    await pick('Output token', USDC)
+    expectVisibleBoxNames()
   })
 
   it('SOLANADEXA-14 AC 5: has no wallet connection and no swap action', () => {

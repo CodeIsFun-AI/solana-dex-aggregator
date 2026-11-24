@@ -1,5 +1,5 @@
 // The quote page (architecture.md 9.3, F-05, SOLANADEXA-44).
-import { useRef, useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type FormEvent } from 'react'
 import { getQuote, type QuoteAnswer, type QuoteHop, type QuoteResult } from '../api/quote'
 import type { Token } from '../api/tokens'
 import { TokenPicker } from '../components/TokenPicker'
@@ -19,6 +19,9 @@ export function QuotePage() {
   const [outputToken, setOutputToken] = useState<Token | null>(null)
   const [amountText, setAmountText] = useState('')
   const [shown, setShown] = useState<QuoteResult | null>(null)
+
+  // Ties the visible name "Amount" to the amount box (architecture.md 9.3, PD-43).
+  const amountId = useId()
 
   // Number of the latest call or action. An older answer is ignored.
   const latest = useRef(0)
@@ -55,7 +58,9 @@ export function QuotePage() {
       <TokenPicker label="Input token" onPick={pickWith(setInputToken)} />
       <TokenPicker label="Output token" onPick={pickWith(setOutputToken)} />
       <form onSubmit={(e) => void askForQuote(e)}>
+        <label htmlFor={amountId}>Amount</label>
         <input
+          id={amountId}
           type="text"
           aria-label="Amount"
           value={amountText}
