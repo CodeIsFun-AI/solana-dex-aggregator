@@ -53,8 +53,9 @@ data class IndexerSettings(
  * discovery schedule.
  *
  * **Restart**: load the registry, the tokens (into the [TokenData] that fills prices and snapshots, 7.7), and the
- * indexed set; publish the saved pools at once; compute prices and the indexed set from the loaded amounts; then start
- * the stream and the catch-up; then the price schedule and the sweep; then discovery.
+ * indexed set; publish the saved pools at once; compute prices and the indexed set from the loaded amounts (the
+ * tokens priced there count as priced before, so they get no "New price" read: ADR-025); then start the stream and the
+ * catch-up; then the price schedule and the sweep; then discovery.
  *
  * **Stop**: end every schedule, close the stream, flush the saver once, and stop it.
  *
@@ -304,8 +305,9 @@ class Indexer(
             tokenData.size,
         )
         publisher.startPublishing()
-        // Step 3: prices and the indexed set first, so the catch-up refreshes see every priced token (7.6).
-        priceRunner.runOnce()
+        // Step 3: prices and the indexed set first, so the catch-up refreshes see every priced token (7.6). The tokens
+        // priced here count as priced before, so their vaults get no "New price" read (7.5, ADR-025).
+        priceRunner.runOnceAtRestartStep3()
         if (stopped) return
         stream.start()
         indexedPools.start()

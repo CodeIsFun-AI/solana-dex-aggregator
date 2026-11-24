@@ -96,13 +96,30 @@ class PriceRunner(
     var lastRunAt: Instant? = null
         private set
 
+    /** The number of runs that ended. For tests and logs. */
+    @Volatile
+    internal var runCount: Long = 0L
+        private set
+
     init {
         require(!priceInterval.isNegative && !priceInterval.isZero) { "The price interval must be above 0." }
         require(liquidityLimitUsd.signum() >= 0) { "The liquidity limit must not be negative." }
     }
 
     /** Computes now. Runs never overlap. */
-    fun runOnce(): PriceRunResult =
+    fun runOnce(): PriceRunResult = run(announceNewPrices = true)
+
+    /**
+     * The price run of restart step 3 (architecture.md 7.8, ADR-025). It computes the prices and the indexed set from
+     * the loaded amounts and spot prices, in the same way as [runOnce], with one difference: the tokens it prices count
+     * as priced before. So the balance reader starts no "New price" read for them (7.5), and the vaults of the
+     * liquidity checks and of the full read are not held up behind those reads (7.9). Its source candidates and its
+     * missing decimals are named as usual. The next run names as newly priced only the tokens that had no price after
+     * this run.
+     */
+    fun runOnceAtRestartStep3(): PriceRunResult = run(announceNewPrices = false)
+
+    private fun run(announceNewPrices: Boolean): PriceRunResult =
         synchronized(runLock) {
             val result = book.compute()
             result.joined.forEach { registry.setIndexed(it, true) }
@@ -111,10 +128,12 @@ class PriceRunner(
             saver.noteIndexedFlags(result.left)
             logCount(result.indexedCount)
             if (result.joined.isNotEmpty() || result.left.isNotEmpty()) notifyListener(result.joined, result.left)
-            val newly = result.pricedTokens - pricedBefore
+            // Restart step 3: the tokens it prices count as priced before (ADR-025), so it names none as newly priced.
+            val newly = if (announceNewPrices) result.pricedTokens - pricedBefore else emptySet()
             pricedBefore = result.pricedTokens
             pricedTokens = result.pricedTokens
             lastRunAt = clock.instant()
+            runCount++
             notifyRoundListener(PriceRoundSummary(result.pricedTokens, newly.toList(), result.sourceCandidates, result.missingDecimals))
             PriceRunResult(result.joined, result.left, result.indexedCount, result.missingDecimals)
         }
