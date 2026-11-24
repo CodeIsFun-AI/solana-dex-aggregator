@@ -4,8 +4,9 @@ import { WebUiService } from './web-ui-service'
 // SOLANADEXA-36 — Provider statistics web page (architecture.md 9.4, PD-29,
 // SOLANADEXA-16 AC 1, 5, 6, 7, 10, 11, 12).
 // The jar is built with `./gradlew :app:bootJar` from a clean clone of the commit
-// under test and started from the outside on a free port. The page is checked in
-// a real Chromium browser. Most tests answer `GET /api/v1/rpc-providers/stats` in
+// under test and started from the outside with the web server but without the
+// indexer (technical-standards.md 10), on a free port. The page is checked in a
+// real Chromium browser. Most tests answer `GET /api/v1/rpc-providers/stats` in
 // the browser network layer (like a proxy would), so the answer is known exactly;
 // one test uses the real answer of the running service.
 
