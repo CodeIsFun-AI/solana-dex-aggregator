@@ -1,5 +1,6 @@
 package dexagg.app.settings
 
+import dexagg.solana.dex.keys.Network
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
@@ -53,9 +54,12 @@ class SettingsBindingIntegrationTest {
             assertEquals(0, BigDecimal("10000").compareTo(indexing.liquidityLimitUsd))
             assertEquals(RoutingProperties(), context.getBean(RoutingProperties::class.java))
             assertEquals(PricingProperties(), context.getBean(PricingProperties::class.java))
+            // The default network is mainnet (architecture.md 3.1, 13.6).
+            assertEquals(Network.MAINNET, context.getBean(NetworkProperties::class.java).selected)
             // The values come from application.yaml, not only from the class defaults.
             assertEquals("3", context.environment.getProperty("dexagg.routing.hop-limit"))
             assertEquals("24h", context.environment.getProperty("dexagg.indexing.registry-sweep-time"))
+            assertEquals("mainnet", context.environment.getProperty("dexagg.network"))
         }
     }
 
@@ -191,6 +195,8 @@ class SettingsBindingIntegrationTest {
             "dexagg.jupiter.base-url            | https:///no-host     | dexagg.jupiter.base-url",
             "dexagg.jupiter.taker               | not-a-mint           | dexagg.jupiter.taker",
             "dexagg.jupiter.taker               | ''                   | dexagg.jupiter.taker",
+            "dexagg.network                     | solana               | dexagg.network",
+            "dexagg.network                     | ''                   | dexagg.network",
         ],
     )
     fun `each check of architecture 3_2 stops the start and names the key`(
@@ -342,10 +348,51 @@ class SettingsBindingIntegrationTest {
                 "dexagg.rpc.providers[0].name=free-1",
                 "dexagg.rpc.providers[0].kind=FREE",
                 "dexagg.rpc.providers[0].url=https://free-1.example/key-1",
+                // A full read of 20 minutes cannot keep quiet pools fresh within the 10 second limit.
+                "dexagg.indexing.full-read-time=20m",
+                "dexagg.indexing.freshness-limit=10s",
             ).run { context ->
                 assertNull(context.startupFailure)
                 assertTrue(output.out.lines().any { "WARN" in it && "No provider in dexagg.rpc.providers has a ws-url" in it })
             }
+    }
+
+    @Test
+    fun `no ws-url but a full read within the freshness limit logs no WARN`(output: CapturedOutput) {
+        runner
+            .withPropertyValues(
+                "dexagg.rpc.providers[0].name=free-1",
+                "dexagg.rpc.providers[0].kind=FREE",
+                "dexagg.rpc.providers[0].url=https://free-1.example/key-1",
+                // The devnet settings: a 5 second full read with a 10 second limit (architecture.md 13.5).
+                "dexagg.indexing.full-read-time=5s",
+                "dexagg.indexing.freshness-limit=10s",
+            ).run { context ->
+                assertNull(context.startupFailure)
+                assertFalse("No provider in dexagg.rpc.providers has a ws-url" in output.out, output.out)
+            }
+    }
+
+    @Test
+    fun `the network binds in any letter case and is logged at INFO at start`(output: CapturedOutput) {
+        for (value in listOf("devnet", "DEVNET", "DevNet")) {
+            runner.withPropertyValues(*oneProvider, "dexagg.network=$value").run { context ->
+                assertNull(context.startupFailure)
+                assertEquals(Network.DEVNET, context.getBean(NetworkProperties::class.java).selected)
+            }
+        }
+        runner.withPropertyValues(*oneProvider).run { context ->
+            assertNull(context.startupFailure)
+            assertEquals(Network.MAINNET, context.getBean(NetworkProperties::class.java).selected)
+        }
+        assertTrue(
+            output.out.lines().any { "INFO" in it && "Network: devnet" in it && "dexagg.network" in it },
+            output.out,
+        )
+        assertTrue(
+            output.out.lines().any { "INFO" in it && "Network: mainnet" in it && "dexagg.network" in it },
+            output.out,
+        )
     }
 
     @Test
