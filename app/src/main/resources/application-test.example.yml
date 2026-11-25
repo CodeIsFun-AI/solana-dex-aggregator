@@ -9,6 +9,8 @@
 # Any key can also be set by an environment variable, for example DEXAGG_ROUTING_HOP_LIMIT=2.
 # Values apply after a restart.
 dexagg:
+  # mainnet (the default) or devnet; letter case does not count. A change applies after a restart.
+  network: mainnet
   rpc:
     # Each provider: name (unique), url (http or https), kind (FREE or PAID),
     # optional ws-url (ws or wss, for the pool change stream), optional max-accounts (1 to 100, default 100).
