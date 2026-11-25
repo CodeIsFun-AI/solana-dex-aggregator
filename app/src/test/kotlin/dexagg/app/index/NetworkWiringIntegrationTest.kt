@@ -26,7 +26,6 @@ import java.sql.SQLException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 
 /**
  * SOLANADEXA-89: `app` takes the adapters from `DexAdapters` for the network of `dexagg.network`, and gives that
@@ -141,15 +140,18 @@ class NetworkWiringIntegrationTest {
         await("the balance reader asks the two vault authorities of $network") {
             recorder.owners.toSet().containsAll(expectedAuthorities)
         }
-        // Only the program addresses of the chosen network are scanned: no mainnet address on a devnet run.
-        assertTrue(
-            recorder.programs.toSet().containsAll(expectedPrograms),
-            "the indexer scanned ${recorder.programs.toSet()}",
+        // Only the program addresses of the chosen network are scanned: no mainnet address on a devnet run. This
+        // equality is the strict check the awaits above do not make; sets never shrink, so any program or owner
+        // outside the chosen network stays in the recorded set and fails here.
+        assertEquals(
+            expectedPrograms,
+            recorder.programs.toSet(),
+            "the indexer scanned ${recorder.programs.toSet()}, not only the five programs of $network",
         )
         assertEquals(
             expectedAuthorities,
-            recorder.owners.filter { it in expectedAuthorities }.toSet(),
-            "the balance reader asked its vault authorities",
+            recorder.owners.toSet(),
+            "the balance reader asked ${recorder.owners.toSet()}, not only the two vault authorities of $network",
         )
     }
 
