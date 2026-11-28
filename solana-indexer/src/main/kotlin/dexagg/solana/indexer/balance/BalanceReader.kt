@@ -1,5 +1,7 @@
 package dexagg.solana.indexer.balance
 
+import dexagg.solana.dex.keys.Network
+import dexagg.solana.dex.keys.NetworkAddresses
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.pool.DexAdapter
 import dexagg.solana.dex.pool.PoolKeys
@@ -83,12 +85,23 @@ class BalanceReader(
     private val checkInterval: Duration = Duration.ofSeconds(60),
     private val sweepTick: Duration = Duration.ofSeconds(1),
     private val firstPassListener: FirstPassListener = FirstPassListener.NONE,
+    /** The network whose vault authorities this reader uses (architecture.md 13.2). */
+    network: Network = Network.MAINNET,
 ) : NewPoolListener,
     AutoCloseable {
     private val log = LoggerFactory.getLogger(BalanceReader::class.java)
     private val adaptersByName: Map<String, DexAdapter> = adapters.associateBy { it.dexName }
+
+    /** The vault authorities of [network]: the AMM v4 and CPMM authorities (architecture.md 7.5, 13.2). */
+    private val vaultAuthorities: Map<String, Pubkey> =
+        NetworkAddresses.of(network).let { addresses ->
+            mapOf(
+                RAYDIUM_AMM_DEX to addresses.raydiumAmmVaultAuthority,
+                RAYDIUM_CPMM_DEX to addresses.raydiumCpmmVaultAuthority,
+            )
+        }
     private val scannedDexes: List<String> =
-        VAULT_AUTHORITIES.keys.filter { adaptersByName.containsKey(it) }
+        vaultAuthorities.keys.filter { adaptersByName.containsKey(it) }
     private val scannedDexSet: Set<String> = scannedDexes.toSet()
     private val anchorSet: Set<Pubkey> = anchorMints.toSet()
 
@@ -272,7 +285,7 @@ class BalanceReader(
             val vaults = vaultsOfScannedDexes(mint)
             for (dex in scannedDexes) {
                 if (stopped) return
-                scanVaults(dex, VAULT_AUTHORITIES.getValue(dex), mint, vaults)
+                scanVaults(dex, vaultAuthorities.getValue(dex), mint, vaults)
             }
         }
     }
@@ -842,12 +855,6 @@ class BalanceReader(
 
         /** The CPMM vault authority (architecture.md 7.5). */
         const val RAYDIUM_CPMM_DEX = "Raydium CPMM"
-
-        private val VAULT_AUTHORITIES: Map<String, Pubkey> =
-            mapOf(
-                RAYDIUM_AMM_DEX to Pubkey.fromBase58("5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1"),
-                RAYDIUM_CPMM_DEX to Pubkey.fromBase58("GpMZbSM2GgvTKHJirzeGfMFoaZ8UR2X7F4v8vHTvxFbL"),
-            )
 
         /** The amount of a token account: the `u64` at bytes 64 to 71, for both token programs (7.5). */
         private val AMOUNT_SLICE = DataSlice(64, 8)

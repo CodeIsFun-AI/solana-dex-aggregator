@@ -1,6 +1,8 @@
 # Defaults of every setting (architecture.md 3.1). No secret here.
 # The owner's own values go into application-test.yml (git-ignored), see application-test.example.yml.
 dexagg:
+  # mainnet (the default) or devnet; letter case does not count (architecture.md 3.1, 13.6).
+  network: mainnet
   rpc:
     # Empty on purpose: the service does not start until the owner sets the providers.
     providers: []

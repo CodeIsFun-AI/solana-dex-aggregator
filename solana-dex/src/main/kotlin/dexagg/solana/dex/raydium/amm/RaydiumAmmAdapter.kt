@@ -1,5 +1,6 @@
 package dexagg.solana.dex.raydium.amm
 
+import dexagg.solana.dex.keys.NetworkAddresses
 import dexagg.solana.dex.keys.ProgramIds
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.pool.BuildContext
@@ -27,15 +28,19 @@ data class RaydiumAmmStatic(
  * Reserves are the vault amounts minus the `need_take_pnl` amounts. Every function gives `null` or a failure for
  * broken data; none of them throws for bad chain data.
  */
-object RaydiumAmmAdapter : DexAdapter {
+internal class RaydiumAmmNetworkAdapter(
+    private val addresses: NetworkAddresses,
+) : DexAdapter {
     override val dexName: String = "Raydium AMM v4"
-    override val programId: Pubkey = Pubkey.fromBase58("675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8")
+    override val programId: Pubkey = addresses.raydiumAmmV4
     override val discovery: PoolDiscovery =
         PoolDiscovery(AmmInfoLayout.SIZE, null, AmmInfoLayout.KEYS_OFFSET, AmmInfoLayout.KEYS_LENGTH)
 
-    private const val STATUS_INITIALIZED = 1L
-    private const val STATUS_SWAP_ONLY = 6L
-    private const val STATUS_WAITING_TRADE = 7L
+    private companion object {
+        const val STATUS_INITIALIZED = 1L
+        const val STATUS_SWAP_ONLY = 6L
+        const val STATUS_WAITING_TRADE = 7L
+    }
 
     override fun decodePool(
         address: Pubkey,
@@ -155,3 +160,9 @@ object RaydiumAmmAdapter : DexAdapter {
         return PriceFraction(pc, coin)
     }
 }
+
+/**
+ * The Raydium AMM v4 adapter of mainnet, for callers that have not chosen a network yet. A service run takes the
+ * adapter of its network from [dexagg.solana.dex.pool.DexAdapters] (architecture.md 13.2).
+ */
+object RaydiumAmmAdapter : DexAdapter by RaydiumAmmNetworkAdapter(NetworkAddresses.MAINNET)

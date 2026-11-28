@@ -16,3 +16,4 @@ web/dist/
 
 # Owner's local settings and secrets (technical-standards.md 7)
 app/src/main/resources/application-test.yml
+app/src/main/resources/application-devnet.yml

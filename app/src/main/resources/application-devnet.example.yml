@@ -1,0 +1,35 @@
+# Form of the owner's devnet settings (technical-standards.md 7, architecture.md 13.5 and 13.6).
+#
+# 1. Copy this file to application-devnet.yml in the same folder. That file is git-ignored: never commit it.
+# 2. Put the anchor mint that the setup tool printed in place of the placeholder anchor mint below.
+# 3. Create the empty database dexagg_devnet once; Flyway makes the schema and tables at the first start.
+# 4. Start: ./gradlew :app:bootRun --args='--spring.profiles.active=devnet'
+#
+# Every key is shown with its devnet value. Remove a key to keep its default (application.yaml).
+# Values apply after a restart (PD-9). The provider url is not a secret; if you add a provider whose url holds
+# an API key, keep it only here, never in this example file.
+dexagg:
+  # The address table and the saved data of devnet (architecture.md 13.2, 13.6).
+  network: devnet
+  rpc:
+    # The public devnet provider. It has no ws-url: the devnet run needs no stream (13.5).
+    # You may add more devnet providers; each one needs a name, a url, and a kind.
+    providers:
+      - name: public-devnet
+        kind: FREE
+        url: https://api.devnet.solana.com
+  indexing:
+    # The few test pools are read again every 5 seconds, so the data stays fresh with no stream (13.5).
+    full-read-time: 5s
+    # A new test pool is found without a stream (13.5).
+    discovery-interval: 10m
+  pricing:
+    usd-anchor-mints:
+      # The anchor token: the only anchor mint on devnet, so it counts as 1 USD inside the service (13.4, PD-35).
+      # Replace this placeholder with the anchor mint that the setup tool printed.
+      - "11111111111111111111111111111111"
+
+spring:
+  datasource:
+    # Each network has its own database (architecture.md 13.6). Create the empty database dexagg_devnet once.
+    url: jdbc:postgresql://localhost:5432/dexagg_devnet

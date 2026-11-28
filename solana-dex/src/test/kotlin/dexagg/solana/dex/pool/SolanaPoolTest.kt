@@ -1,6 +1,7 @@
 package dexagg.solana.dex.pool
 
 import dexagg.core.market.QuoteResult
+import dexagg.solana.dex.keys.Network
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.token.MintData
 import dexagg.solana.dex.token.TransferFee
@@ -157,9 +158,10 @@ class SolanaPoolTest {
 
     @Test
     fun `registry lists adapters with unique names`() {
+        val all = DexAdapters.of(Network.MAINNET)
         assertEquals(
-            DexAdapters.all.size,
-            DexAdapters.all
+            all.size,
+            all
                 .map { it.dexName }
                 .toSet()
                 .size,

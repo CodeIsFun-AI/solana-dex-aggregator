@@ -1,17 +1,14 @@
 package dexagg.app.index
 
 import dexagg.app.settings.IndexingProperties
+import dexagg.app.settings.NetworkProperties
 import dexagg.app.settings.PricingProperties
 import dexagg.app.settings.ProviderKind
 import dexagg.app.settings.RpcProperties
 import dexagg.core.market.MarketStore
 import dexagg.solana.dex.keys.Pubkey
-import dexagg.solana.dex.meteora.dlmm.MeteoraDlmmAdapter
-import dexagg.solana.dex.orca.whirlpools.OrcaWhirlpoolsAdapter
 import dexagg.solana.dex.pool.DexAdapter
-import dexagg.solana.dex.raydium.amm.RaydiumAmmAdapter
-import dexagg.solana.dex.raydium.clmm.RaydiumClmmAdapter
-import dexagg.solana.dex.raydium.cpmm.RaydiumCpmmAdapter
+import dexagg.solana.dex.pool.DexAdapters
 import dexagg.solana.indexer.Indexer
 import dexagg.solana.indexer.IndexerSettings
 import dexagg.solana.indexer.store.IndexStore
@@ -43,18 +40,12 @@ data class AdapterRegistry(
  */
 @Configuration(proxyBeanMethods = false)
 class IndexerConfiguration {
-    /** The adapters of the five FR-1 DEXes, in one list (architecture.md 6.5). */
+    /**
+     * The adapters of the five FR-1 DEXes for the chosen network, in one list (architecture.md 6.5, 13.2).
+     * `app` keeps no list of its own: the adapters come from [DexAdapters].
+     */
     @Bean
-    fun dexAdapters(): AdapterRegistry =
-        AdapterRegistry(
-            listOf(
-                RaydiumAmmAdapter,
-                RaydiumCpmmAdapter,
-                RaydiumClmmAdapter(),
-                OrcaWhirlpoolsAdapter(),
-                MeteoraDlmmAdapter(),
-            ),
-        )
+    fun dexAdapters(networkProperties: NetworkProperties): AdapterRegistry = AdapterRegistry(DexAdapters.of(networkProperties.selected))
 
     /**
      * The indexer (architecture.md 7.8). It is created, not started: `DexAggApplication` starts it after the context
@@ -69,6 +60,7 @@ class IndexerConfiguration {
         rpcProperties: RpcProperties,
         indexingProperties: IndexingProperties,
         pricingProperties: PricingProperties,
+        networkProperties: NetworkProperties,
         clock: Clock,
     ): Indexer {
         lateinit var indexer: Indexer
@@ -92,6 +84,8 @@ class IndexerConfiguration {
                         publishInterval = indexingProperties.publishInterval,
                         readConcurrency = indexingProperties.readConcurrency,
                     ),
+                // The same network as the adapters: the balance reader gets its vault authorities from it (13.2).
+                network = networkProperties.selected,
             )
         return indexer
     }

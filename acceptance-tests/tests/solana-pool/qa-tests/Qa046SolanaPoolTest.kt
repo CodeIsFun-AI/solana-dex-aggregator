@@ -9,6 +9,7 @@ package dexagg.solana.dex.pool.qa046
 import dexagg.core.market.Pool
 import dexagg.core.market.QuoteResult
 import dexagg.core.market.TokenId
+import dexagg.solana.dex.keys.Network
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.pool.BuildContext
 import dexagg.solana.dex.pool.BuildResult
@@ -359,7 +360,7 @@ class Qa046SolanaPoolTest {
 
     @Test
     fun `Q-046-22 6-4 the registry is one list of adapters with unique names and programs`() {
-        val all = DexAdapters.all
+        val all = DexAdapters.of(Network.MAINNET)
         assertEquals(all.map { it.dexName }.toSet().size, all.size)
         assertEquals(all.map { it.programId }.toSet().size, all.size)
         assertTrue(all.all { it.dexName.isNotBlank() })

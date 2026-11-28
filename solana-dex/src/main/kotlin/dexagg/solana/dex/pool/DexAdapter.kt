@@ -1,6 +1,13 @@
 package dexagg.solana.dex.pool
 
+import dexagg.solana.dex.keys.Network
+import dexagg.solana.dex.keys.NetworkAddresses
 import dexagg.solana.dex.keys.Pubkey
+import dexagg.solana.dex.meteora.dlmm.MeteoraDlmmAdapter
+import dexagg.solana.dex.orca.whirlpools.OrcaWhirlpoolsAdapter
+import dexagg.solana.dex.raydium.amm.RaydiumAmmNetworkAdapter
+import dexagg.solana.dex.raydium.clmm.RaydiumClmmAdapter
+import dexagg.solana.dex.raydium.cpmm.RaydiumCpmmNetworkAdapter
 import dexagg.solana.dex.token.MintData
 import java.math.BigInteger
 import java.time.Instant
@@ -119,10 +126,20 @@ interface DexAdapter {
 }
 
 /**
- * The list of all DEX adapters, in one place. To add a DEX: write its adapter and add one line to [all].
+ * The one list of the five FR-1 DEX adapters in product code (architecture.md 13.2). [of] gives the adapters of one
+ * network, each with the program address of that network. To add a DEX: write its adapter and add one line to [of].
  * Nothing in `core` changes.
  */
 object DexAdapters {
-    /** Every adapter. */
-    val all: List<DexAdapter> = listOf()
+    /** The five FR-1 adapters of [network] (architecture.md 6.5, 13.2). */
+    fun of(network: Network): List<DexAdapter> {
+        val addresses = NetworkAddresses.of(network)
+        return listOf(
+            RaydiumAmmNetworkAdapter(addresses),
+            RaydiumCpmmNetworkAdapter(addresses),
+            RaydiumClmmAdapter(network = network),
+            OrcaWhirlpoolsAdapter(network = network),
+            MeteoraDlmmAdapter(network = network),
+        )
+    }
 }
