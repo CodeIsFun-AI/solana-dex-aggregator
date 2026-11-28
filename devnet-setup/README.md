@@ -10,16 +10,23 @@ key.
 
 ## What the tool does now
 
-This version of the tool is the base:
+This version of the tool makes the test tokens of a set:
 
 * it makes the key at its first run, prints the key's public address and the
   next steps, and stops;
 * it reads the key, reads the result file `sets.json`, chooses the set, checks
   every saved account of the set on devnet, lists what is missing, and checks
-  that the key has enough devnet SOL for it.
+  that the key has enough devnet SOL for it;
+* it makes the missing parts of each of the 6 test tokens, in order: the mint
+  (6 decimals, the key as mint authority, no freeze authority), the Metaplex
+  metadata account (`DEXAGG Test Token N`, symbol `TST1` to `TST6`, empty URI),
+  and the supply of 1,000,000,000 tokens in the key's token account. It saves
+  each address in `sets.json` as soon as it exists, and it skips what exists;
+* after making a metadata account, it reads the symbol back by the rule of
+  `architecture.md` 6.2. If the symbol does not come back, it stops and makes
+  no more tokens (PD-13).
 
-The steps that make the tokens, their metadata, the pools, and the stock come
-in later tasks of the same feature.
+The pools and the stock come in later tasks of the same feature.
 
 ## What the machine needs
 

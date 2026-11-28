@@ -2,19 +2,70 @@
  * The only place where the tool talks to the chain (architecture.md 13.7.3).
  *
  * HTTP to `--rpc` only, no WebSocket. An HTTP 429 or a network error is tried
- * again after 0.5, 1, 2, and 4 s; after that the call fails. Automated tests
- * replace this module with a fake chain (`technical-standards.md` 14).
+ * again after 0.5, 1, 2, and 4 s; after that the call fails. A sent transaction
+ * is confirmed by polling `getSignatureStatuses` until it is confirmed, never
+ * over a WebSocket. Automated tests replace this module with a fake chain
+ * (`technical-standards.md` 14).
+ *
+ * The token operations of 13.7.4 (mint, metadata, supply) also live here: they
+ * build and sign the transactions, and every chain call goes through this
+ * module.
  */
 
-import { ChainError } from './errors.js';
+import { getCreateMetadataAccountV3InstructionDataSerializer } from '@metaplex-foundation/mpl-token-metadata';
+import { none } from '@metaplex-foundation/umi';
+import {
+  MINT_SIZE,
+  TOKEN_PROGRAM_ID,
+  createAssociatedTokenAccountInstruction,
+  createInitializeMint2Instruction,
+  createMintToInstruction,
+  getAssociatedTokenAddressSync,
+} from '@solana/spl-token';
+import {
+  Keypair,
+  PublicKey,
+  SystemProgram,
+  TransactionInstruction,
+  TransactionMessage,
+  VersionedTransaction,
+} from '@solana/web3.js';
 
-/** The chain calls the run needs. */
+import { ChainError } from './errors.js';
+import type { SetupKey } from './key.js';
+import { METAPLEX_METADATA_PROGRAM, SPL_TOKEN_PROGRAM } from './programs.js';
+
+/** The decimals and supply of a mint. */
+export interface MintInfo {
+  readonly decimals: number;
+  readonly supply: bigint;
+}
+
+/** The chain calls and token steps the run needs. */
 export interface Chain {
   /** The balance of an address, in lamports. */
   getBalance(address: string): Promise<bigint>;
 
   /** The program that owns an account, or null when the account is not there. */
   getAccountOwner(address: string): Promise<string | null>;
+
+  /** The decimals and supply of a mint, or null when there is no mint there. */
+  getMint(address: string): Promise<MintInfo | null>;
+
+  /** The amount of `owner`'s token account for the mint, or null when it is not there. */
+  getTokenAccountAmount(mint: string, owner: string): Promise<bigint | null>;
+
+  /** The mint's Metaplex metadata account (6.2), or null when there is none. */
+  getMetadataAccount(mint: string): Promise<{ address: string; symbol: string } | null>;
+
+  /** Makes a mint with the given decimals and authority; returns its address. */
+  createMint(decimals: number, authority: string): Promise<string>;
+
+  /** Makes the Metaplex metadata account of the mint; returns its address. */
+  createMetadata(mint: string, name: string, symbol: string, uri: string): Promise<string>;
+
+  /** Makes `owner`'s token account for the mint when it is missing, then mints `amount` base units. */
+  mintSupply(mint: string, owner: string, amount: bigint): Promise<void>;
 }
 
 /** The waits before the 2nd, 3rd, 4th, and 5th try (13.7.3). */
@@ -22,6 +73,12 @@ export const RETRY_DELAYS_MS = [500, 1000, 2000, 4000] as const;
 
 /** One call may not hang forever. */
 const REQUEST_TIMEOUT_MS = 20_000;
+
+/** How long to wait between two reads of a sent transaction's status. */
+const CONFIRM_POLL_MS = 1_000;
+
+/** A last guard, so a status loop cannot run forever. */
+const CONFIRM_MAX_POLLS = 120;
 
 /** What the chain module may be given instead, for tests. */
 export interface RpcChainDeps {
@@ -35,17 +92,33 @@ interface RpcAnswer {
   readonly error?: { readonly code?: unknown; readonly message?: unknown };
 }
 
+interface AccountInfo {
+  readonly owner: string;
+  readonly data: Uint8Array;
+}
+
+interface SignatureStatus {
+  readonly err: unknown;
+  readonly confirmationStatus?: string;
+  readonly confirmations?: number | null;
+}
+
+/** The rent address of the system program. */
+const RENT_SYSVAR = 'SysvarRent111111111111111111111111111111111';
+
 /**
  * The real chain: JSON-RPC over HTTP to the devnet address.
  */
 export class RpcChain implements Chain {
   private readonly url: string;
+  private readonly key: SetupKey | null;
   private readonly fetchImpl: typeof globalThis.fetch;
   private readonly sleep: (milliseconds: number) => Promise<void>;
   private readonly timeoutMs: number;
 
-  constructor(url: string, deps: RpcChainDeps = {}) {
+  constructor(url: string, deps: RpcChainDeps & { readonly key?: SetupKey } = {}) {
     this.url = url;
+    this.key = deps.key ?? null;
     this.fetchImpl = deps.fetch ?? globalThis.fetch;
     this.sleep = deps.sleep ?? ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)));
     this.timeoutMs = deps.timeoutMs ?? REQUEST_TIMEOUT_MS;
@@ -61,16 +134,252 @@ export class RpcChain implements Chain {
   }
 
   async getAccountOwner(address: string): Promise<string | null> {
-    const result = await this.call('getAccountInfo', [address, { encoding: 'base64', commitment: 'confirmed' }]);
-    const value = (result as { value?: unknown } | null)?.value;
-    if (value === null) {
+    const account = await this.getAccount(address);
+    return account?.owner ?? null;
+  }
+
+  async getMint(address: string): Promise<MintInfo | null> {
+    const account = await this.getAccount(address);
+    if (account === null || account.owner !== SPL_TOKEN_PROGRAM || account.data.length < 82) {
       return null;
     }
-    const owner = (value as { owner?: unknown } | null)?.owner;
+    const data = Buffer.from(account.data);
+    const supply = data.readBigUInt64LE(36);
+    const decimals = data[44] as number;
+    return { decimals, supply };
+  }
+
+  async getTokenAccountAmount(mint: string, owner: string): Promise<bigint | null> {
+    const account = await this.getAccount(associatedTokenAddress(mint, owner));
+    if (account === null || account.owner !== SPL_TOKEN_PROGRAM || account.data.length < 72) {
+      return null;
+    }
+    return Buffer.from(account.data).readBigUInt64LE(64);
+  }
+
+  async getMetadataAccount(mint: string): Promise<{ address: string; symbol: string } | null> {
+    const address = metadataAddress(mint);
+    const account = await this.getAccount(address);
+    if (account === null || account.owner !== METAPLEX_METADATA_PROGRAM) {
+      return null;
+    }
+    return { address, symbol: symbolFromMetadata(account.data) ?? '' };
+  }
+
+  async createMint(decimals: number, authority: string): Promise<string> {
+    const keypair = this.signer();
+    const mintKeypair = Keypair.generate();
+    const rent = await this.getMinimumBalanceForRentExemption(BigInt(MINT_SIZE));
+    const instructions = [
+      SystemProgram.createAccount({
+        fromPubkey: keypair.publicKey,
+        newAccountPubkey: mintKeypair.publicKey,
+        lamports: Number(rent),
+        space: MINT_SIZE,
+        programId: TOKEN_PROGRAM_ID,
+      }),
+      createInitializeMint2Instruction(
+        mintKeypair.publicKey,
+        decimals,
+        new PublicKey(authority),
+        null,
+        TOKEN_PROGRAM_ID,
+      ),
+    ];
+
+    const address = mintKeypair.publicKey.toBase58();
+    const sent = await this.sendAndConfirm(instructions, [mintKeypair]);
+    if (!sent.confirmed && (await this.getMint(address)) === null) {
+      throw new ChainError(
+        `The create mint transaction ${sent.signature} was not confirmed before its blockhash expired.`,
+        'createMint',
+      );
+    }
+    return address;
+  }
+
+  async createMetadata(mint: string, name: string, symbol: string, uri: string): Promise<string> {
+    const keypair = this.signer();
+    const mintKey = new PublicKey(mint);
+    const address = metadataAddress(mint);
+    const data = getCreateMetadataAccountV3InstructionDataSerializer().serialize({
+      data: {
+        name,
+        symbol,
+        uri,
+        sellerFeeBasisPoints: 0,
+        creators: none(),
+        collection: none(),
+        uses: none(),
+      },
+      isMutable: true,
+      collectionDetails: none(),
+    });
+    const instruction = new TransactionInstruction({
+      programId: new PublicKey(METAPLEX_METADATA_PROGRAM),
+      keys: [
+        { pubkey: new PublicKey(address), isSigner: false, isWritable: true },
+        { pubkey: mintKey, isSigner: false, isWritable: false },
+        { pubkey: keypair.publicKey, isSigner: true, isWritable: false },
+        { pubkey: keypair.publicKey, isSigner: true, isWritable: true },
+        { pubkey: keypair.publicKey, isSigner: false, isWritable: false },
+        { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+        { pubkey: new PublicKey(RENT_SYSVAR), isSigner: false, isWritable: false },
+      ],
+      data: Buffer.from(data),
+    });
+
+    const sent = await this.sendAndConfirm([instruction], []);
+    if (!sent.confirmed && (await this.getAccountOwner(address)) !== METAPLEX_METADATA_PROGRAM) {
+      throw new ChainError(
+        `The create metadata transaction ${sent.signature} was not confirmed before its blockhash expired.`,
+        'createMetadata',
+      );
+    }
+    return address;
+  }
+
+  async mintSupply(mint: string, owner: string, amount: bigint): Promise<void> {
+    const keypair = this.signer();
+    const mintKey = new PublicKey(mint);
+    const account = associatedTokenAddress(mint, owner);
+    const instructions: TransactionInstruction[] = [];
+    if ((await this.getTokenAccountAmount(mint, owner)) === null) {
+      instructions.push(
+        createAssociatedTokenAccountInstruction(keypair.publicKey, new PublicKey(account), new PublicKey(owner), mintKey),
+      );
+    }
+    instructions.push(createMintToInstruction(mintKey, new PublicKey(account), keypair.publicKey, amount));
+
+    const sent = await this.sendAndConfirm(instructions, []);
+    if (!sent.confirmed) {
+      const made = await this.getTokenAccountAmount(mint, owner);
+      if (made === null || made < amount) {
+        throw new ChainError(
+          `The mint transaction ${sent.signature} was not confirmed before its blockhash expired.`,
+          'mintSupply',
+        );
+      }
+    }
+  }
+
+  /** The key that signs the token transactions. */
+  private signer(): Keypair {
+    if (this.key === null) {
+      throw new ChainError('The setup key is not available for a transaction.', 'sign');
+    }
+    return Keypair.fromSecretKey(this.key.secretKey);
+  }
+
+  /** The rent-exempt lamports of an account of `space` bytes. */
+  private async getMinimumBalanceForRentExemption(space: bigint): Promise<bigint> {
+    const result = await this.call('getMinimumBalanceForRentExemption', [Number(space)]);
+    if (typeof result !== 'number' || !Number.isSafeInteger(result) || result < 0) {
+      throw new ChainError(
+        'getMinimumBalanceForRentExemption answered something that is not lamports.',
+        'getMinimumBalanceForRentExemption',
+      );
+    }
+    return BigInt(result);
+  }
+
+  /** The owner and the data of an account, or null when it is not there. */
+  private async getAccount(address: string): Promise<AccountInfo | null> {
+    const result = await this.call('getAccountInfo', [address, { encoding: 'base64', commitment: 'confirmed' }]);
+    const value = (result as { value?: unknown } | null)?.value;
+    if (value === null || value === undefined) {
+      return null;
+    }
+    const owner = (value as { owner?: unknown }).owner;
+    const data = (value as { data?: unknown }).data;
     if (typeof owner !== 'string') {
       throw new ChainError('getAccountInfo answered an account without an owner.', 'getAccountInfo');
     }
-    return owner;
+    if (data === undefined) {
+      return { owner, data: Buffer.alloc(0) };
+    }
+    if (!Array.isArray(data) || typeof data[0] !== 'string') {
+      throw new ChainError('getAccountInfo answered an account in an unknown form.', 'getAccountInfo');
+    }
+    return { owner, data: Buffer.from(data[0] as string, 'base64') };
+  }
+
+  /** Builds, signs, sends one transaction, and waits for its confirmation (13.7.3). */
+  private async sendAndConfirm(
+    instructions: readonly TransactionInstruction[],
+    extraSigners: readonly Keypair[],
+  ): Promise<{ signature: string; confirmed: boolean }> {
+    const keypair = this.signer();
+    const latest = await this.call('getLatestBlockhash', [{ commitment: 'confirmed' }]);
+    const value = (latest as { value?: { blockhash?: unknown; lastValidBlockHeight?: unknown } }).value;
+    if (typeof value?.blockhash !== 'string' || typeof value.lastValidBlockHeight !== 'number') {
+      throw new ChainError('getLatestBlockhash answered no blockhash.', 'getLatestBlockhash');
+    }
+
+    const message = new TransactionMessage({
+      payerKey: keypair.publicKey,
+      recentBlockhash: value.blockhash,
+      instructions: [...instructions],
+    }).compileToV0Message();
+    const transaction = new VersionedTransaction(message);
+    transaction.sign([keypair, ...extraSigners]);
+
+    const encoded = Buffer.from(transaction.serialize()).toString('base64');
+    const signature = await this.call('sendTransaction', [
+      encoded,
+      { encoding: 'base64', preflightCommitment: 'confirmed' },
+    ]);
+    if (typeof signature !== 'string') {
+      throw new ChainError('sendTransaction answered no signature.', 'sendTransaction');
+    }
+
+    const confirmed = await this.waitForSignature(signature, BigInt(value.lastValidBlockHeight));
+    return { signature, confirmed };
+  }
+
+  /** Polls the signature until it is confirmed or its blockhash is too old (13.7.3). */
+  private async waitForSignature(signature: string, lastValidBlockHeight: bigint): Promise<boolean> {
+    for (let poll = 0; poll < CONFIRM_MAX_POLLS; poll += 1) {
+      const status = await this.signatureStatus(signature);
+      if (status !== null) {
+        if (status.err !== null && status.err !== undefined) {
+          const detail = JSON.stringify(status.err);
+          throw new ChainError(
+            `The transaction ${signature} failed: ${detail}.`,
+            'sendTransaction',
+            isInsufficientText(detail),
+          );
+        }
+        if (
+          status.confirmationStatus === 'confirmed' ||
+          status.confirmationStatus === 'finalized' ||
+          status.confirmations === null
+        ) {
+          return true;
+        }
+      }
+
+      const height = await this.call('getBlockHeight', [{ commitment: 'confirmed' }]);
+      if (typeof height !== 'number') {
+        throw new ChainError('getBlockHeight answered no height.', 'getBlockHeight');
+      }
+      if (BigInt(height) > lastValidBlockHeight) {
+        return false;
+      }
+      await this.sleep(CONFIRM_POLL_MS);
+    }
+    return false;
+  }
+
+  /** The status of a signature, or null while the chain does not know it yet. */
+  private async signatureStatus(signature: string): Promise<SignatureStatus | null> {
+    const result = await this.call('getSignatureStatuses', [[signature], { searchTransactionHistory: true }]);
+    const value = (result as { value?: unknown }).value;
+    if (!Array.isArray(value)) {
+      throw new ChainError('getSignatureStatuses answered no list.', 'getSignatureStatuses');
+    }
+    const status = value[0] as SignatureStatus | null | undefined;
+    return status ?? null;
   }
 
   /** One JSON-RPC call, with the tries of 13.7.3. */
@@ -113,10 +422,8 @@ export class RpcChain implements Chain {
         throw new ChainError(`${method} answered something that is not JSON.`, method);
       }
       if (answer.error !== undefined) {
-        throw new ChainError(
-          `${method} answered with error ${String(answer.error.code)}: ${String(answer.error.message)}.`,
-          method,
-        );
+        const text = `${method} answered with error ${String(answer.error.code)}: ${String(answer.error.message)}.`;
+        throw new ChainError(text, method, isInsufficientText(text));
       }
       if (!('result' in answer)) {
         throw new ChainError(`${method} answered without a result.`, method);
@@ -126,6 +433,54 @@ export class RpcChain implements Chain {
 
     throw new ChainError(`${method} failed after ${tries} tries: ${lastProblem}.`, method);
   }
+}
+
+/** The Metaplex metadata account of a mint (6.2). */
+function metadataAddress(mint: string): string {
+  const program = new PublicKey(METAPLEX_METADATA_PROGRAM);
+  const [address] = PublicKey.findProgramAddressSync(
+    [Buffer.from('metadata'), program.toBuffer(), new PublicKey(mint).toBuffer()],
+    program,
+  );
+  return address.toBase58();
+}
+
+/** The associated token account of `owner` for `mint`. */
+function associatedTokenAddress(mint: string, owner: string): string {
+  return getAssociatedTokenAddressSync(new PublicKey(mint), new PublicKey(owner)).toBase58();
+}
+
+/** The symbol of a Metaplex metadata account by the 6.2 rule, or null when it is too short. */
+function symbolFromMetadata(data: Uint8Array): string | null {
+  const bytes = Buffer.from(data);
+  let offset = 1 + 32 + 32;
+  const nameLength = readU32(bytes, offset);
+  if (nameLength === null) {
+    return null;
+  }
+  offset += 4 + nameLength;
+  const symbolLength = readU32(bytes, offset);
+  if (symbolLength === null) {
+    return null;
+  }
+  offset += 4;
+  if (offset + symbolLength > bytes.length) {
+    return null;
+  }
+  return bytes.subarray(offset, offset + symbolLength).toString('utf8').replace(/^[\u0000 ]+|[\u0000 ]+$/g, '');
+}
+
+/** A little-endian u32 at `offset`, or null when it does not fit. */
+function readU32(bytes: Buffer, offset: number): number | null {
+  if (offset + 4 > bytes.length) {
+    return null;
+  }
+  return bytes.readUInt32LE(offset);
+}
+
+/** True when an error text means the key has too little SOL for the transaction. */
+function isInsufficientText(text: string): boolean {
+  return /insufficient|no record of a prior credit|negative lamports/i.test(text);
 }
 
 function messageOf(error: unknown): string {

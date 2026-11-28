@@ -126,4 +126,53 @@ describe('chain access over HTTP (13.7.3)', () => {
 
     await expect(chain.getBalance(WALLET)).rejects.toBeInstanceOf(ChainError);
   });
+
+  it('reads the decimals and the supply of a mint as a bigint (6.2)', async () => {
+    const data = Buffer.alloc(82);
+    data.writeBigUInt64LE(1_000_000_000_000_000n, 36);
+    data[44] = 6;
+    const { chain } = chainWith(() =>
+      jsonResponse({
+        result: {
+          context: { slot: 1 },
+          value: {
+            owner: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+            data: [data.toString('base64'), 'base64'],
+            lamports: 1,
+          },
+        },
+      }),
+    );
+
+    expect(await chain.getMint(WALLET)).toEqual({ decimals: 6, supply: 1_000_000_000_000_000n });
+  });
+
+  it('reads the symbol of a Metaplex metadata account by the 6.2 rule', async () => {
+    const name = Buffer.from('DEXAGG Test Token 1');
+    const symbol = Buffer.from('TST1\u0000 ');
+    const data = Buffer.concat([
+      Buffer.from([4]),
+      Buffer.alloc(32),
+      Buffer.alloc(32),
+      Buffer.from([name.length, 0, 0, 0]),
+      name,
+      Buffer.from([symbol.length, 0, 0, 0]),
+      symbol,
+    ]);
+    const { chain } = chainWith(() =>
+      jsonResponse({
+        result: {
+          context: { slot: 1 },
+          value: {
+            owner: 'metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s',
+            data: [data.toString('base64'), 'base64'],
+            lamports: 1,
+          },
+        },
+      }),
+    );
+
+    const account = await chain.getMetadataAccount(WALLET);
+    expect(account?.symbol).toBe('TST1');
+  });
 });

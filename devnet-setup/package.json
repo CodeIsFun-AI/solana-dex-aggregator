@@ -17,5 +17,11 @@
     "tsx": "4.23.15",
     "typescript": "6.0.3",
     "vitest": "5.1.1"
+  },
+  "dependencies": {
+    "@metaplex-foundation/mpl-token-metadata": "4.0.0",
+    "@metaplex-foundation/umi": "1.5.1",
+    "@solana/spl-token": "0.4.15",
+    "@solana/web3.js": "1.99.0"
   }
 }

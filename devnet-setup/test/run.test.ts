@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { encodeBase58 } from '../src/base58.js';
 import { ChainError } from '../src/errors.js';
+import { TEST_TOKEN_DECIMALS, TEST_TOKEN_SUPPLY } from '../src/plan.js';
 import { readResultFile, writeResultFile } from '../src/result-file.js';
 import {
   ADDRESS,
@@ -17,11 +18,14 @@ import {
   resultFileOf,
   runTool,
   tempFolder,
+  tokenRecord,
 } from './harness.js';
 
 const LAMPORTS_PER_SOL = 1_000_000_000n;
 const NEEDED = 1_720_000_000n;
 const THRESHOLD = NEEDED + 10_000_000n;
+/** The cost of the five pools, which this task does not make yet. */
+const POOLS_NEEDED = 880_000_000n;
 
 const folders: string[] = [];
 
@@ -37,6 +41,11 @@ afterEach(() => {
   }
 });
 
+/** The public address of the key in the folder. */
+function keyAddress(folder: string): string {
+  return addressFromKey(readFileSync(path.join(folder, 'devnet-key.json'), 'utf8'));
+}
+
 /** A folder with a key and an empty set 1, made by one run of the tool. */
 async function folderWithKey(): Promise<string> {
   const folder = newFolder();
@@ -45,18 +54,26 @@ async function folderWithKey(): Promise<string> {
   return folder;
 }
 
+/** A folder with a key, an empty set 1, and a chain that has plenty of SOL. */
+async function folderWithFundedKey(): Promise<{ folder: string; chain: FakeChain; address: string }> {
+  const folder = await folderWithKey();
+  const address = keyAddress(folder);
+  const chain = new FakeChain();
+  chain.balances.set(address, 10n * LAMPORTS_PER_SOL);
+  return { folder, chain, address };
+}
+
 describe('the run frame (13.7.5)', () => {
   it('stops with the balance message when the key has too little SOL (SOLANADEXA-17 AC 9)', async () => {
     const folder = await folderWithKey();
-    const first = readFileSync(path.join(folder, 'devnet-key.json'), 'utf8');
     const chain = new FakeChain();
-    chain.balances.set(addressFromKey(first), 0n);
+    chain.balances.set(keyAddress(folder), 0n);
 
     const run = await runTool(folderEnv(folder), [], chain);
 
     expect(run.code).toBe(1);
     // The message gives the public address, the balance, the SOL needed, and the faucet (13.7.6).
-    expect(run.err).toContain(addressFromKey(first));
+    expect(run.err).toContain(keyAddress(folder));
     expect(run.err).toContain('0.000000000 SOL');
     expect(run.err).toContain('1.720000000 SOL');
     expect(run.err).toContain('https://faucet.solana.com');
@@ -67,13 +84,14 @@ describe('the run frame (13.7.5)', () => {
     expect(result.sets).toHaveLength(1);
     expect(result.sets[0]?.number).toBe(1);
     expect(result.sets[0]?.tokens).toEqual([]);
+    // Nothing was made on the chain.
+    expect(chain.calls.every((call) => !call.startsWith('create'))).toBe(true);
   });
 
   it('stops one lamport below the cost of what is missing plus 0.01 SOL', async () => {
     const folder = await folderWithKey();
-    const address = addressFromKey(readFileSync(path.join(folder, 'devnet-key.json'), 'utf8'));
     const chain = new FakeChain();
-    chain.balances.set(address, THRESHOLD - 1n);
+    chain.balances.set(keyAddress(folder), THRESHOLD - 1n);
 
     const run = await runTool(folderEnv(folder), [], chain);
 
@@ -83,44 +101,49 @@ describe('the run frame (13.7.5)', () => {
   });
 
   it('goes on at exactly the cost of what is missing plus 0.01 SOL', async () => {
-    const folder = await folderWithKey();
-    const address = addressFromKey(readFileSync(path.join(folder, 'devnet-key.json'), 'utf8'));
-    const chain = new FakeChain();
+    const { folder, chain, address } = await folderWithFundedKey();
     chain.balances.set(address, THRESHOLD);
 
     const run = await runTool(folderEnv(folder), [], chain);
 
     expect(run.code).toBe(0);
     expect(run.out).toContain('Missing:');
-    expect(run.out).toContain('1.720000000 SOL');
+    // The tokens are made now, so only the pools are still missing.
+    expect(run.out).toContain('0.880000000 SOL');
   });
 
-  it('lists the missing parts of a new set when the balance is enough', async () => {
-    const folder = await folderWithKey();
-    const address = addressFromKey(readFileSync(path.join(folder, 'devnet-key.json'), 'utf8'));
-    const chain = new FakeChain();
-    chain.balances.set(address, 10n * LAMPORTS_PER_SOL);
+  it('makes the six tokens of a new set when the balance is enough (13.7.4)', async () => {
+    const { folder, chain } = await folderWithFundedKey();
 
     const run = await runTool(folderEnv(folder), [], chain);
 
     expect(run.code).toBe(0);
-    expect(run.out).toContain('Set 1: 0 of 6 tokens and 0 of 5 pools are made.');
-    for (const symbol of ['TST1', 'TST2', 'TST3', 'TST4', 'TST5', 'TST6']) {
-      expect(run.out).toContain(symbol);
-    }
+    expect(run.out).toContain('Set 1: 6 of 6 tokens and 0 of 5 pools are made.');
     for (const dex of ['Raydium AMM v4', 'Raydium CPMM', 'Orca Whirlpools', 'Raydium CLMM', 'Meteora DLMM']) {
       expect(run.out).toContain(dex);
     }
     expect(run.out).toContain(path.join(folder, 'sets.json'));
+
+    const result = readResultFile(path.join(folder, 'sets.json'));
+    const tokens = result.sets[0]?.tokens ?? [];
+    expect(tokens.map((token) => token.symbol)).toEqual(['TST1', 'TST2', 'TST3', 'TST4', 'TST5', 'TST6']);
+    for (const token of tokens) {
+      expect(token.metadataAccount).not.toBeNull();
+    }
+    // Each token is a 6-decimal mint with a supply of 1,000,000,000 tokens.
+    expect(chain.mints.size).toBe(6);
+    for (const mint of chain.mints.values()) {
+      expect(mint.decimals).toBe(TEST_TOKEN_DECIMALS);
+      expect(mint.supply).toBe(TEST_TOKEN_SUPPLY);
+      expect(typeof mint.supply).toBe('bigint');
+    }
   });
 
   it('counts the stock of --wallet in what is needed', async () => {
-    const folder = await folderWithKey();
-    const address = addressFromKey(readFileSync(path.join(folder, 'devnet-key.json'), 'utf8'));
-    const chain = new FakeChain();
+    const { folder, chain, address } = await folderWithFundedKey();
     chain.balances.set(address, THRESHOLD);
 
-    // 2.56 SOL plus the stock of 0.02 SOL is more than the balance has.
+    // 1.72 SOL plus the stock of 0.02 SOL is more than the balance has.
     const run = await runTool(folderEnv(folder), ['--wallet', ADDRESS.token1], chain);
 
     expect(run.code).toBe(1);
@@ -129,12 +152,13 @@ describe('the run frame (13.7.5)', () => {
 
   it('stops when a saved account is gone from the chain (13.7.5)', async () => {
     const folder = await folderWithKey();
+    const address = keyAddress(folder);
     const set = completeSet(1);
     writeResultFile(path.join(folder, 'sets.json'), resultFileOf([set]));
     const chain = new FakeChain();
-    putSetOnChain(chain, set);
+    putSetOnChain(chain, set, address);
     chain.owners.delete(set.tokens[2]?.mint as string);
-    chain.balances.set(addressFromKey(readFileSync(path.join(folder, 'devnet-key.json'), 'utf8')), 10n * LAMPORTS_PER_SOL);
+    chain.balances.set(address, 10n * LAMPORTS_PER_SOL);
 
     const run = await runTool(folderEnv(folder), [], chain);
 
@@ -148,12 +172,13 @@ describe('the run frame (13.7.5)', () => {
 
   it('stops when a saved account has another owner program', async () => {
     const folder = await folderWithKey();
+    const address = keyAddress(folder);
     const set = completeSet(1);
     writeResultFile(path.join(folder, 'sets.json'), resultFileOf([set]));
     const chain = new FakeChain();
-    putSetOnChain(chain, set);
+    putSetOnChain(chain, set, address);
     chain.owners.set(set.pools[0]?.address as string, '11111111111111111111111111111111');
-    chain.balances.set(addressFromKey(readFileSync(path.join(folder, 'devnet-key.json'), 'utf8')), 10n * LAMPORTS_PER_SOL);
+    chain.balances.set(address, 10n * LAMPORTS_PER_SOL);
 
     const run = await runTool(folderEnv(folder), [], chain);
 
@@ -195,11 +220,12 @@ describe('the run frame (13.7.5)', () => {
 
   it('prints the summary of a complete set and the next step (13.7.6)', async () => {
     const folder = await folderWithKey();
+    const address = keyAddress(folder);
     const set = completeSet(1);
     writeResultFile(path.join(folder, 'sets.json'), resultFileOf([set]));
     const chain = new FakeChain();
-    putSetOnChain(chain, set);
-    chain.balances.set(addressFromKey(readFileSync(path.join(folder, 'devnet-key.json'), 'utf8')), 1n * LAMPORTS_PER_SOL);
+    putSetOnChain(chain, set, address);
+    chain.balances.set(address, 1n * LAMPORTS_PER_SOL);
 
     const run = await runTool(folderEnv(folder), [], chain);
 
@@ -220,20 +246,22 @@ describe('the run frame (13.7.5)', () => {
 
   it('makes a new set with --new-set and leaves the older set as it was (AC 8, 13.7.5)', async () => {
     const folder = await folderWithKey();
+    const address = keyAddress(folder);
     const first = completeSet(1);
     writeResultFile(path.join(folder, 'sets.json'), resultFileOf([first]));
     const chain = new FakeChain();
-    putSetOnChain(chain, first);
-    chain.balances.set(addressFromKey(readFileSync(path.join(folder, 'devnet-key.json'), 'utf8')), 10n * LAMPORTS_PER_SOL);
+    putSetOnChain(chain, first, address);
+    chain.balances.set(address, 10n * LAMPORTS_PER_SOL);
 
     const run = await runTool(folderEnv(folder), ['--new-set'], chain);
 
     expect(run.code).toBe(0);
-    expect(run.out).toContain('Set 2: 0 of 6 tokens and 0 of 5 pools are made.');
+    expect(run.out).toContain('Set 2: 6 of 6 tokens and 0 of 5 pools are made.');
     const result = readResultFile(path.join(folder, 'sets.json'));
     expect(result.sets).toHaveLength(2);
     expect(result.sets[0]).toEqual(first);
     expect(result.sets[1]?.number).toBe(2);
+    expect(result.sets[1]?.tokens).toHaveLength(6);
     // The older set is not read on the chain.
     expect(chain.calls.some((call) => call.includes(String((first.tokens[0] as { mint: string }).mint)))).toBe(false);
   });
@@ -249,6 +277,115 @@ describe('the run frame (13.7.5)', () => {
     expect(run.err).toContain('not a result file');
     expect(chain.calls).toEqual([]);
     expect(existsSync(path.join(folder, 'sets.json'))).toBe(true);
+  });
+});
+
+describe('the token step (SOLANADEXA-17 AC 6, AC 7, AC 9, AC 11)', () => {
+  it('skips the tokens that exist and makes only the missing ones (AC 7)', async () => {
+    const folder = await folderWithKey();
+    const address = keyAddress(folder);
+    const firstTwo = {
+      ...completeSet(1),
+      tokens: [tokenRecord(0), tokenRecord(1)],
+      pools: [],
+    };
+    writeResultFile(path.join(folder, 'sets.json'), resultFileOf([firstTwo]));
+    const chain = new FakeChain();
+    putSetOnChain(chain, firstTwo, address);
+    chain.balances.set(address, 10n * LAMPORTS_PER_SOL);
+
+    const run = await runTool(folderEnv(folder), [], chain);
+
+    expect(run.code).toBe(0);
+    // Only four mints are made: TST3 to TST6.
+    expect(chain.calls.filter((call) => call.startsWith('createMint '))).toHaveLength(4);
+    const result = readResultFile(path.join(folder, 'sets.json'));
+    const tokens = result.sets[0]?.tokens ?? [];
+    expect(tokens).toHaveLength(6);
+    expect(tokens[0]).toEqual(tokenRecord(0));
+    expect(tokens[1]).toEqual(tokenRecord(1));
+  });
+
+  it('makes nothing new on a second run and changes no token (AC 7)', async () => {
+    const { folder, chain } = await folderWithFundedKey();
+
+    const firstRun = await runTool(folderEnv(folder), [], chain);
+    expect(firstRun.code).toBe(0);
+    const afterFirst = readResultFile(path.join(folder, 'sets.json'));
+    const made = afterFirst.sets[0]?.tokens ?? [];
+    expect(made).toHaveLength(6);
+
+    const callsBefore = chain.calls.length;
+    const secondRun = await runTool(folderEnv(folder), [], chain);
+
+    expect(secondRun.code).toBe(0);
+    // No token was made or changed on the second run.
+    expect(chain.calls.slice(callsBefore).filter((call) => call.startsWith('create'))).toEqual([]);
+    expect(chain.calls.slice(callsBefore).filter((call) => call.startsWith('mintSupply'))).toEqual([]);
+    expect(readResultFile(path.join(folder, 'sets.json'))).toEqual(afterFirst);
+  });
+
+  it('keeps what it made when it stops, and a later run makes only the rest (AC 9)', async () => {
+    const { folder, chain, address } = await folderWithFundedKey();
+    // The third mint fails because the key has too little SOL for it.
+    chain.failCall = {
+      method: 'createMint',
+      at: 3,
+      error: new ChainError('The transaction failed: insufficient lamports.', 'sendTransaction', true),
+    };
+
+    const stopped = await runTool(folderEnv(folder), [], chain);
+
+    expect(stopped.code).toBe(1);
+    expect(stopped.err).toContain(address);
+    expect(stopped.err).toContain('https://faucet.solana.com');
+    expect(stopped.err).toContain('kept');
+
+    const afterStop = readResultFile(path.join(folder, 'sets.json'));
+    const saved = afterStop.sets[0]?.tokens ?? [];
+    expect(saved.map((token) => token.symbol)).toEqual(['TST1', 'TST2']);
+    const savedMints = saved.map((token) => token.mint);
+
+    // The next run goes on from there and makes only TST3 to TST6.
+    chain.failCall = null;
+    const wentOn = await runTool(folderEnv(folder), [], chain);
+
+    expect(wentOn.code).toBe(0);
+    const afterGoOn = readResultFile(path.join(folder, 'sets.json'));
+    const tokens = afterGoOn.sets[0]?.tokens ?? [];
+    expect(tokens).toHaveLength(6);
+    expect(tokens.slice(0, 2).map((token) => token.mint)).toEqual(savedMints);
+  });
+
+  it('makes the metadata and supply of a token whose mint was saved before a stop', async () => {
+    const folder = await folderWithKey();
+    const address = keyAddress(folder);
+    // A run stopped after the mint of TST1 was saved, before its metadata.
+    const stoppedSet = {
+      number: 1,
+      madeAt: new Date(FIXED_NOW).toISOString(),
+      anchor: null,
+      tokens: [{ symbol: 'TST1' as const, mint: ADDRESS.token1, metadataAccount: null }],
+      pools: [],
+      stock: [],
+    };
+    writeResultFile(path.join(folder, 'sets.json'), resultFileOf([stoppedSet]));
+
+    const chain = new FakeChain();
+    chain.owners.set(ADDRESS.token1, 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA');
+    chain.mints.set(ADDRESS.token1, { decimals: 6, supply: 0n });
+    chain.balances.set(address, 10n * LAMPORTS_PER_SOL);
+
+    const run = await runTool(folderEnv(folder), [], chain);
+
+    expect(run.code).toBe(0);
+    // The mint is not made again.
+    expect(chain.calls.filter((call) => call.startsWith('createMint '))).toHaveLength(5);
+    const after = readResultFile(path.join(folder, 'sets.json'));
+    const first = after.sets[0]?.tokens[0];
+    expect(first?.mint).toBe(ADDRESS.token1);
+    expect(first?.metadataAccount).not.toBeNull();
+    expect(chain.mints.get(ADDRESS.token1)?.supply).toBe(TEST_TOKEN_SUPPLY);
   });
 });
 

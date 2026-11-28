@@ -20,6 +20,14 @@ export const ANCHOR_SYMBOL: TestTokenSymbol = 'TST3';
 /** A test token mints with 6 decimals (13.7.4). */
 export const TEST_TOKEN_DECIMALS = 6;
 
+/** The supply of each test token: 1,000,000,000 tokens, in base units (13.7.4). */
+export const TEST_TOKEN_SUPPLY = 1_000_000_000n * 10n ** BigInt(TEST_TOKEN_DECIMALS);
+
+/** The metadata name of a test token: `DEXAGG Test Token N` (13.7.4). */
+export function tokenName(symbol: TestTokenSymbol): string {
+  return `DEXAGG Test Token ${TEST_TOKEN_SYMBOLS.indexOf(symbol) + 1}`;
+}
+
 /** The names of the extra accounts a pool needs beside its pool account. */
 export type PoolAccountName = 'market' | 'position';
 

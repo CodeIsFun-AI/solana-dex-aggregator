@@ -23,10 +23,14 @@ export class ChainError extends Error {
   /** The JSON-RPC method that failed, for example `getBalance`. */
   readonly method: string;
 
-  constructor(message: string, method: string) {
+  /** True when the chain refused the transaction for too little SOL (13.7.6). */
+  readonly insufficientSol: boolean;
+
+  constructor(message: string, method: string, insufficientSol = false) {
     super(message);
     this.name = 'ChainError';
     this.method = method;
+    this.insufficientSol = insufficientSol;
   }
 }
 

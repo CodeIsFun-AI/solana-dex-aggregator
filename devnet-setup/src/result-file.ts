@@ -163,6 +163,28 @@ export function nextSetNumber(result: ResultFile): number {
   return result.sets.reduce((highest, set) => Math.max(highest, set.number), 0) + 1;
 }
 
+/**
+ * A copy of the result file with one token record added or replaced (13.7.5).
+ * A run saves the record after each part that made something.
+ */
+export function withTokenRecord(result: ResultFile, setNumber: number, record: TokenRecord): ResultFile {
+  return {
+    version: result.version,
+    sets: result.sets.map((set) => {
+      if (set.number !== setNumber) {
+        return set;
+      }
+      const exists = set.tokens.some((token) => token.symbol === record.symbol);
+      return {
+        ...set,
+        tokens: exists
+          ? set.tokens.map((token) => (token.symbol === record.symbol ? record : token))
+          : [...set.tokens, record],
+      };
+    }),
+  };
+}
+
 /** A new, empty set. */
 export function newSet(number: number, now: number): SetRecord {
   return {
