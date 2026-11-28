@@ -1,6 +1,5 @@
 package dexagg.solana.dex.orca.whirlpools
 
-import dexagg.solana.dex.keys.NetworkAddresses
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.pool.SolanaAccount
 import java.math.BigInteger
@@ -83,7 +82,7 @@ object WhirlpoolDecoder {
     /** The pool state, or `null` if [account] is not a `Whirlpool` of [owner]. */
     fun pool(
         account: SolanaAccount,
-        owner: Pubkey = NetworkAddresses.MAINNET.orcaWhirlpools,
+        owner: Pubkey,
     ): WhirlpoolState? {
         val d = account.data
         if (account.owner != owner || d.size != WhirlpoolLayout.POOL_SIZE || !WhirlpoolLayout.hasTag(d, WhirlpoolLayout.POOL_TAG)) {
@@ -108,7 +107,7 @@ object WhirlpoolDecoder {
     /** The tick array (fixed or dynamic format), or `null` if [account] is not a tick array of [owner]. */
     fun tickArray(
         account: SolanaAccount,
-        owner: Pubkey = NetworkAddresses.MAINNET.orcaWhirlpools,
+        owner: Pubkey,
     ): WhirlpoolTickArray? {
         if (account.owner != owner) return null
         val d = account.data
@@ -171,7 +170,7 @@ object WhirlpoolDecoder {
     /** The adaptive fee oracle, or `null` if [account] is not an `Oracle` of [owner]. */
     fun oracle(
         account: SolanaAccount,
-        owner: Pubkey = NetworkAddresses.MAINNET.orcaWhirlpools,
+        owner: Pubkey,
     ): WhirlpoolOracle? {
         val d = account.data
         if (account.owner != owner || d.size != WhirlpoolLayout.ORACLE_SIZE || !WhirlpoolLayout.hasTag(d, WhirlpoolLayout.ORACLE_TAG)) {

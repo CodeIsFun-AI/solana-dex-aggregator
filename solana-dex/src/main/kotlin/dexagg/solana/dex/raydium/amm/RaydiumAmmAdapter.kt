@@ -1,5 +1,6 @@
 package dexagg.solana.dex.raydium.amm
 
+import dexagg.solana.dex.keys.Network
 import dexagg.solana.dex.keys.NetworkAddresses
 import dexagg.solana.dex.keys.ProgramIds
 import dexagg.solana.dex.keys.Pubkey
@@ -25,12 +26,14 @@ data class RaydiumAmmStatic(
 
 /**
  * The adapter of Raydium AMM v4 (architecture.md 6.4 and 6.5). Mint A is the coin of the program, mint B is the pc.
+ * [network] decides the program address and every address derived from it (architecture.md 13.2).
  * Reserves are the vault amounts minus the `need_take_pnl` amounts. Every function gives `null` or a failure for
  * broken data; none of them throws for bad chain data.
  */
-internal class RaydiumAmmNetworkAdapter(
-    private val addresses: NetworkAddresses,
+class RaydiumAmmAdapter(
+    network: Network,
 ) : DexAdapter {
+    private val addresses: NetworkAddresses = NetworkAddresses.of(network)
     override val dexName: String = "Raydium AMM v4"
     override val programId: Pubkey = addresses.raydiumAmmV4
     override val discovery: PoolDiscovery =
@@ -160,9 +163,3 @@ internal class RaydiumAmmNetworkAdapter(
         return PriceFraction(pc, coin)
     }
 }
-
-/**
- * The Raydium AMM v4 adapter of mainnet, for callers that have not chosen a network yet. A service run takes the
- * adapter of its network from [dexagg.solana.dex.pool.DexAdapters] (architecture.md 13.2).
- */
-object RaydiumAmmAdapter : DexAdapter by RaydiumAmmNetworkAdapter(NetworkAddresses.MAINNET)

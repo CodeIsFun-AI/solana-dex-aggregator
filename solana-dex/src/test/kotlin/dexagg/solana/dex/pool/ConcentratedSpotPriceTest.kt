@@ -1,5 +1,6 @@
 package dexagg.solana.dex.pool
 
+import dexagg.solana.dex.keys.Network
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.meteora.dlmm.DlmmLayout
 import dexagg.solana.dex.meteora.dlmm.MeteoraDlmmAdapter
@@ -24,9 +25,9 @@ import kotlin.test.assertTrue
  * (Raydium SDK v2 `SqrtPriceMath`, Orca core SDK `sqrtPriceToPrice`, DLMM SDK 1.7.5 `getPriceOfBinByBinId`).
  */
 class ConcentratedSpotPriceTest {
-    private val clmm = RaydiumClmmAdapter()
-    private val whirlpools = OrcaWhirlpoolsAdapter()
-    private val dlmm = MeteoraDlmmAdapter()
+    private val clmm = RaydiumClmmAdapter(Network.MAINNET)
+    private val whirlpools = OrcaWhirlpoolsAdapter(Network.MAINNET)
+    private val dlmm = MeteoraDlmmAdapter(Network.MAINNET)
     private val noVaults = BigInteger.ZERO to BigInteger.ZERO
 
     private fun lines(file: String): List<String> {

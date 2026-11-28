@@ -1,6 +1,5 @@
 package dexagg.solana.dex.meteora.dlmm
 
-import dexagg.solana.dex.keys.NetworkAddresses
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.pool.SolanaAccount
 import java.math.BigInteger
@@ -127,7 +126,7 @@ object DlmmDecoder {
     /** The pair, or `null` if [account] is not an `LbPair` of [owner]. */
     fun pair(
         account: SolanaAccount,
-        owner: Pubkey = NetworkAddresses.MAINNET.meteoraDlmm,
+        owner: Pubkey,
     ): DlmmPair? {
         val d = account.data
         if (account.owner != owner || d.size != DlmmLayout.PAIR_SIZE || !DlmmLayout.hasTag(d, DlmmLayout.PAIR_TAG)) return null
@@ -176,7 +175,7 @@ object DlmmDecoder {
     /** The bitmap extension, or `null` if [account] is not a `BinArrayBitmapExtension` of [owner]. */
     fun bitmapExtension(
         account: SolanaAccount,
-        owner: Pubkey = NetworkAddresses.MAINNET.meteoraDlmm,
+        owner: Pubkey,
     ): DlmmBitmapExtension? {
         val d = account.data
         if (account.owner != owner || d.size != DlmmLayout.EXTENSION_SIZE || !DlmmLayout.hasTag(d, DlmmLayout.EXTENSION_TAG)) {
@@ -197,7 +196,7 @@ object DlmmDecoder {
     /** The bin array, or `null` if [account] is not a `BinArray` of [owner]. */
     fun binArray(
         account: SolanaAccount,
-        owner: Pubkey = NetworkAddresses.MAINNET.meteoraDlmm,
+        owner: Pubkey,
     ): DlmmBinArray? {
         val d = account.data
         if (account.owner != owner || d.size != DlmmLayout.BIN_ARRAY_SIZE || !DlmmLayout.hasTag(d, DlmmLayout.BIN_ARRAY_TAG)) {
