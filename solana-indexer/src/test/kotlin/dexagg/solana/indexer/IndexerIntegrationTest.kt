@@ -989,6 +989,9 @@ class IndexerIntegrationTest {
         indexer.start()
         waitFor("the catch-up refresh") { built(pool.address) }
         waitFor("the changed spot price") { indexer.registry.get(pool.address)?.spotPrice == changed }
+        // A refresh puts its registry data and then notes the saver (7.6); wait for the end of the refresh, so that the
+        // note is there before the flush (technical-standards.md 8).
+        waitFor("the end of the refresh") { !indexer.indexedPools.hasPendingReads() }
         assertTrue(indexer.saver.flush())
         assertEquals(changed, store.storedPool(pool.address)?.spotPrice, "the spot price is saved")
         assertEquals(BigInteger.valueOf(20_000_000_000L), store.storedPool(pool.address)?.amountA, "the amount did not change")

@@ -863,6 +863,8 @@ class IndexedPoolsIntegrationTest {
         indexedPools.start()
         join(fixture)
         waitFor("the catch-up reads the amounts") { registry.get(fixture.address)?.amountA == BigInteger.valueOf(500) }
+        // A refresh puts its results one after the other (7.6): wait for its end before checking that amount B is absent.
+        waitForQuiet()
 
         val afterCatchUp = assertNotNull(registry.get(fixture.address))
         assertEquals(BigInteger.valueOf(500), afterCatchUp.amountA, "the amount of the priced vault")
@@ -876,6 +878,8 @@ class IndexedPoolsIntegrationTest {
         putPoolAccount(fixture, marker = 2)
         indexedPools.onAccountChanged(fixture.address, 2_000, changedAccount(fixture, marker = 2), clock.instant())
         waitFor("the change puts the new amount") { registry.get(fixture.address)?.amountA == BigInteger.valueOf(600) }
+        // A refresh puts its results one after the other (7.6): wait for its end before checking that amount B is absent.
+        waitForQuiet()
         assertEquals(clock.instant(), registry.get(fixture.address)?.amountsReadAt, "the read time of the change")
         assertNull(registry.get(fixture.address)?.amountB, "the unpriced vault stays without an amount")
 
@@ -941,6 +945,8 @@ class IndexedPoolsIntegrationTest {
         putPoolAccount(constant, marker = 2)
         indexedPools.onAccountChanged(constant.address, 2_000, changedAccount(constant, marker = 2), clock.instant())
         waitFor("the change puts the new amount") { registry.get(constant.address)?.amountA == BigInteger.valueOf(2_000) }
+        // A refresh puts its results one after the other (7.6): wait for its end before checking the spot price.
+        waitForQuiet()
         assertEquals(
             PriceFraction(BigInteger.valueOf(5), BigInteger.valueOf(2_000)),
             registry.get(constant.address)?.spotPrice,
@@ -954,6 +960,8 @@ class IndexedPoolsIntegrationTest {
         putPoolAccount(constant, marker = 3)
         indexedPools.onAccountChanged(constant.address, 3_000, changedAccount(constant, marker = 3), clock.instant())
         waitFor("the change with no spot price") { registry.get(constant.address)?.amountsReadAt == clock.instant() }
+        // A check that the old price is kept waits for the end of the refresh: its writes come one after the other (7.6).
+        waitForQuiet()
         assertEquals(kept, registry.get(constant.address)?.spotPrice, "a null result keeps the old spot price")
     }
 
