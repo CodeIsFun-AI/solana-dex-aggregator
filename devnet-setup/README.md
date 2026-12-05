@@ -14,9 +14,11 @@ This version of the tool makes the test tokens of a set:
 
 * it makes the key at its first run, prints the key's public address and the
   next steps, and stops;
-* it reads the key, reads the result file `sets.json`, chooses the set, checks
-  every saved account of the set on devnet, lists what is missing, and checks
-  that the key has enough devnet SOL for it;
+* it reads the key, reads the result file `sets.json` and checks every record of
+  every set first, chooses the set, checks every saved account of the set on
+  devnet, lists what is missing, and checks that the key has enough devnet SOL
+  for it. A record that breaks a rule of `architecture.md` 13.7.5 stops the run
+  before it chooses a set or makes a chain call, and it changes no file;
 * it makes the missing parts of each of the 6 test tokens, in order: the mint
   (6 decimals, the key as mint authority, no freeze authority), the Metaplex
   metadata account (`DEXAGG Test Token N`, symbol `TST1` to `TST6`, empty URI),
@@ -65,7 +67,7 @@ the run, because the key must never go into git.
 | File             | What it is                                                                |
 |------------------|---------------------------------------------------------------------------|
 | `devnet-key.json` | The keypair of the tool: the 64 bytes as a JSON list of numbers. Folder mode 700, file mode 600. |
-| `sets.json`      | Every test set the tool made, with the address of each account. A run only adds. |
+| `sets.json`      | Every test set the tool made, with the address of each account. A run only adds. Every run checks the whole file first, before it chooses a set or calls the chain, and leaves it as it is when a record is wrong. |
 | `run.lock`       | One run at a time. A lock older than 30 minutes is taken over.            |
 
 The secret part of the key is never printed, logged, or sent. Only the public
@@ -96,6 +98,7 @@ folder, so `DEXAGG_DEVNET_HOME` is not needed.
 | First run: the key is made                | The public address, that the key is only for devnet, and the next steps (faucet, then `--wallet`).    |
 | Too little devnet SOL                     | The public address, the balance, the SOL needed, the faucet address, and that what was made is kept.  |
 | Another run holds the lock                | The lock file path.                                                                                   |
+| Result file not valid                     | The file path; the first wrong place (the set, the record, and the field) and the rule it breaks, or that the file is not JSON; that the run made nothing and did not change the file; to fix it or put back a good copy, because a run without the file makes a new set 1 with new addresses. |
 | A saved account is gone                   | The set number, the account, and that a new set is needed (`--new-set`).                              |
 | A chain call failed after every try       | The step that failed, and that a later run goes on from there.                                        |
 | End of a run on a complete set            | The set, the anchor token and its mint, every token and pool, the stock, the result file, and the anchor setting of `application-devnet.yml`. |

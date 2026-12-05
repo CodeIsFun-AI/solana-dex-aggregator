@@ -89,7 +89,7 @@ describe('the result file (13.7.5)', () => {
     writeFileSync(filePath, '{"version":2,"sets":[]}\n');
 
     expect(() => readResultFile(filePath)).toThrow(Stop);
-    expect(() => readResultFile(filePath)).toThrow(/not a result file/);
+    expect(() => readResultFile(filePath)).toThrow(/Result file not valid/);
   });
 
   it('refuses broken JSON', () => {
@@ -97,7 +97,8 @@ describe('the result file (13.7.5)', () => {
     const filePath = path.join(folder, 'sets.json');
     writeFileSync(filePath, '{"version":1,"sets":[\n');
 
-    expect(() => readResultFile(filePath)).toThrow(/not a result file/);
+    expect(() => readResultFile(filePath)).toThrow(/Result file not valid/);
+    expect(() => readResultFile(filePath)).toThrow(/is not JSON/);
   });
 });
 

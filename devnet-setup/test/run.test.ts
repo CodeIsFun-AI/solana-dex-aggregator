@@ -274,9 +274,129 @@ describe('the run frame (13.7.5)', () => {
     const run = await runTool(folderEnv(folder), [], chain);
 
     expect(run.code).toBe(1);
-    expect(run.err).toContain('not a result file');
+    expect(run.err).toContain('Result file not valid');
+    expect(run.err).toContain('not JSON');
     expect(chain.calls).toEqual([]);
     expect(existsSync(path.join(folder, 'sets.json'))).toBe(true);
+  });
+});
+
+describe('the whole file is checked before any set is chosen or saved (13.7.5)', () => {
+  /** A valid set of the harness, as plain data that a test can change. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  function setCopy(number = 1): any {
+    return structuredClone(completeSet(number));
+  }
+
+  /** Writes a file and returns its bytes, for the "unchanged" check. */
+  function writeFile(folder: string, value: unknown): Buffer {
+    const filePath = path.join(folder, 'sets.json');
+    writeFileSync(filePath, `${JSON.stringify(value, null, 2)}\n`);
+    return readFileSync(filePath);
+  }
+
+  const probes = [
+    {
+      name: 'a pool record with no accounts list',
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      make: (set: any) => {
+        delete set.pools[0].accounts;
+        return { version: 1, sets: [set] };
+      },
+      where: 'set 1, pool record 1',
+      field: 'accounts',
+    },
+    {
+      name: 'the token record { "symbol": "X" }',
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      make: (set: any) => {
+        set.tokens = [{ symbol: 'X' }];
+        return { version: 1, sets: [set] };
+      },
+      where: 'set 1, token record X',
+      field: 'mint',
+    },
+    {
+      name: 'a pool with the dex name Raydium AMM v5',
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      make: (set: any) => {
+        set.pools[0].dex = 'Raydium AMM v5';
+        return { version: 1, sets: [set] };
+      },
+      where: 'set 1, pool record 1',
+      field: 'dex',
+    },
+    {
+      name: 'a field that is not in the table',
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      make: (set: any) => {
+        set.tokens[0].note = 'made by hand';
+        return { version: 1, sets: [set] };
+      },
+      where: 'set 1, token record TST1',
+      field: 'note',
+    },
+    {
+      name: 'two sets with the same number',
+      make: (set: unknown) => ({ version: 1, sets: [set, structuredClone(set)] }),
+      where: 'set 1',
+      field: 'number',
+    },
+  ];
+
+  for (const probe of probes) {
+    it(`stops with the Result file not valid message for ${probe.name}`, async () => {
+      const folder = await folderWithKey();
+      const before = writeFile(folder, probe.make(setCopy()));
+      const chain = new FakeChain();
+
+      const run = await runTool(folderEnv(folder), [], chain);
+
+      expect(run.code).toBe(1);
+      expect(run.err).toContain('Result file not valid');
+      expect(run.err).toContain(probe.where);
+      expect(run.err).toContain(`"${probe.field}"`);
+      // No chain call: the file check is before the chain and before any set is chosen.
+      expect(chain.calls).toEqual([]);
+      // The file is unchanged, byte for byte.
+      expect(readFileSync(path.join(folder, 'sets.json'))).toEqual(before);
+    });
+  }
+
+  it('stops on a broken record in a set the run does not work on', async () => {
+    const folder = await folderWithKey();
+    const first = setCopy(1);
+    const second = setCopy(2);
+    second.tokens[0].mint = 'nope';
+    const before = writeFile(folder, { version: 1, sets: [first, second] });
+    const chain = new FakeChain();
+
+    // A plain run works on set 1, but the file is checked whole.
+    const run = await runTool(folderEnv(folder), [], chain);
+
+    expect(run.code).toBe(1);
+    expect(run.err).toContain('Result file not valid');
+    expect(run.err).toContain('set 2');
+    expect(run.err).toContain('token record TST1');
+    expect(run.err).toContain('"mint"');
+    expect(chain.calls).toEqual([]);
+    expect(readFileSync(path.join(folder, 'sets.json'))).toEqual(before);
+  });
+
+  it('chooses and saves no set for --new-set when the file is not valid', async () => {
+    const folder = await folderWithKey();
+    const set = setCopy();
+    delete set.pools[0].accounts;
+    const before = writeFile(folder, { version: 1, sets: [set] });
+    const chain = new FakeChain();
+
+    const run = await runTool(folderEnv(folder), ['--new-set'], chain);
+
+    expect(run.code).toBe(1);
+    expect(run.err).toContain('Result file not valid');
+    // No set 2 was added: the file is unchanged, byte for byte.
+    expect(readFileSync(path.join(folder, 'sets.json'))).toEqual(before);
+    expect(chain.calls).toEqual([]);
   });
 });
 
@@ -287,6 +407,8 @@ describe('the token step (SOLANADEXA-17 AC 6, AC 7, AC 9, AC 11)', () => {
     const firstTwo = {
       ...completeSet(1),
       tokens: [tokenRecord(0), tokenRecord(1)],
+      // No anchor yet: the set has no TST3 token record (13.7.5).
+      anchor: null,
       pools: [],
     };
     writeResultFile(path.join(folder, 'sets.json'), resultFileOf([firstTwo]));
