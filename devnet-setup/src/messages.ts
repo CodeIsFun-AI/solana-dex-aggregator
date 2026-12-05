@@ -38,11 +38,24 @@ export function folderInsideRepositoryMessage(folder: string, repositoryRoot: st
 }
 
 /** Another run holds the lock (13.7.6). */
-export function lockHeldMessage(lockPath: string): string {
+export function lockHeldMessage(lockPath: string, lockTime: number | null): string {
+  const renewedAt = lockTime === null ? 'a time that cannot be read' : new Date(lockTime).toISOString();
   return [
     `Another setup run is working now. Its lock file is ${lockPath}.`,
+    `The lock time is ${renewedAt}.`,
+    'A working run renews its lock every 30 seconds.',
+    'A lock is taken over when it was not renewed for 5 minutes.',
     'Wait until that run ends, then try again.',
-    'A lock older than 30 minutes is taken over by the next run.',
+  ].join('\n');
+}
+
+/** The run lost its lock while it worked (13.7.2, 13.7.6). */
+export function lockLostMessage(lockPath: string): string {
+  return [
+    `This setup run lost its lock: another run took the lock over, or the lock file ${lockPath} is gone.`,
+    'This run stopped. What it saved before this point is kept.',
+    'It makes no more saves and sends no more transactions.',
+    'Wait until the other run ends, then run the tool again.',
   ].join('\n');
 }
 

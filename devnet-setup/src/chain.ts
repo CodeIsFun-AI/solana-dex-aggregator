@@ -68,6 +68,36 @@ export interface Chain {
   mintSupply(mint: string, owner: string, amount: bigint): Promise<void>;
 }
 
+/**
+ * Wraps a chain so every call that sends a transaction checks the run's lock
+ * first (13.7.2, 13.7.3).
+ *
+ * This is the one place that guards the send path: the run builds its chain
+ * once, so no step can skip the check. Only the three calls below make and
+ * send a transaction; the reads pass through without a check.
+ */
+export function withLockCheck(chain: Chain, check: () => void): Chain {
+  return {
+    getBalance: (address) => chain.getBalance(address),
+    getAccountOwner: (address) => chain.getAccountOwner(address),
+    getMint: (address) => chain.getMint(address),
+    getTokenAccountAmount: (mint, owner) => chain.getTokenAccountAmount(mint, owner),
+    getMetadataAccount: (mint) => chain.getMetadataAccount(mint),
+    async createMint(decimals, authority) {
+      check();
+      return chain.createMint(decimals, authority);
+    },
+    async createMetadata(mint, name, symbol, uri) {
+      check();
+      return chain.createMetadata(mint, name, symbol, uri);
+    },
+    async mintSupply(mint, owner, amount) {
+      check();
+      return chain.mintSupply(mint, owner, amount);
+    },
+  };
+}
+
 /** The waits before the 2nd, 3rd, 4th, and 5th try (13.7.3). */
 export const RETRY_DELAYS_MS = [500, 1000, 2000, 4000] as const;
 

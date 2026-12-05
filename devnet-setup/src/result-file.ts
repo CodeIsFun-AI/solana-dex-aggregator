@@ -135,11 +135,36 @@ export function readResultFile(filePath: string): ResultFile {
 }
 
 /**
+ * The lock check of the run that works on each result file, by file path
+ * (13.7.2). The run sets it once, after it took the lock.
+ */
+const saveChecks = new Map<string, () => void>();
+
+/**
+ * Binds the lock check of the run to its result file, so every save of that
+ * file checks the lock first (13.7.2).
+ *
+ * The run calls this once, after it took the lock, and passes null when it
+ * ends. The check is kept here, so a step that saves a record cannot skip it.
+ */
+export function useSaveCheck(filePath: string, check: (() => void) | null): void {
+  if (check === null) {
+    saveChecks.delete(filePath);
+  } else {
+    saveChecks.set(filePath, check);
+  }
+}
+
+/**
  * Writes the result file: a new file, then a rename over the old one.
  *
- * @throws {Stop} the file could not be written.
+ * The one save function checks the run's lock before every save (13.7.2), so no
+ * step can skip it.
+ *
+ * @throws {Stop} the lock is lost, or the file could not be written.
  */
 export function writeResultFile(filePath: string, result: ResultFile, writer: ResultFileWriter = nodeWriter): void {
+  saveChecks.get(filePath)?.();
   const tempPath = `${filePath}.tmp`;
   const text = `${JSON.stringify(result, null, 2)}\n`;
   try {

@@ -179,13 +179,19 @@ export interface RunOutput {
   readonly all: string;
 }
 
-/** Runs the tool on the folder, with the fake chain. */
+/**
+ * Runs the tool on the folder, with the fake chain.
+ *
+ * `now` is a fixed time, or a function so a test can move the clock with fake
+ * timers (13.7.2: the renewal and the 5-minute limits).
+ */
 export async function runTool(
   env: Record<string, string | undefined>,
   argv: readonly string[],
   chain: Chain,
-  now: number = FIXED_NOW,
+  now: number | (() => number) = FIXED_NOW,
 ): Promise<RunOutput> {
+  const clock = typeof now === 'function' ? now : () => now;
   const out: string[] = [];
   const err: string[] = [];
   const code = await runSetup(argv, {
@@ -196,7 +202,7 @@ export async function runTool(
     stderr: (text) => {
       err.push(text);
     },
-    now: () => now,
+    now: clock,
     makeChain: () => chain,
   });
   const outText = out.join('');

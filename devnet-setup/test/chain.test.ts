@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { ChainError } from '../src/errors.js';
-import { RETRY_DELAYS_MS, RpcChain } from '../src/chain.js';
+import { RETRY_DELAYS_MS, RpcChain, withLockCheck } from '../src/chain.js';
+import { FakeChain } from './harness.js';
 
 const RPC = 'https://api.devnet.solana.com';
 const WALLET = 'So11111111111111111111111111111111111111112';
@@ -36,6 +37,36 @@ function chainWith(
   });
   return { chain, calls, delays };
 }
+
+describe('the lock check on the send path (13.7.2, 13.7.3)', () => {
+  it('checks the lock before every transaction, and not before a read', async () => {
+    const inner = new FakeChain();
+    let checks = 0;
+    const chain = withLockCheck(inner, () => {
+      checks += 1;
+    });
+
+    await chain.getBalance(WALLET);
+    expect(checks).toBe(0);
+
+    await chain.createMint(6, WALLET);
+    expect(checks).toBe(1);
+    await chain.createMetadata(WALLET, 'DEXAGG Test Token 1', 'TST1', '');
+    expect(checks).toBe(2);
+    await chain.mintSupply(WALLET, WALLET, 1n);
+    expect(checks).toBe(3);
+  });
+
+  it('sends no transaction when the lock is lost', async () => {
+    const inner = new FakeChain();
+    const chain = withLockCheck(inner, () => {
+      throw new Error('lock lost');
+    });
+
+    await expect(chain.mintSupply(WALLET, WALLET, 1n)).rejects.toThrow(/lock lost/);
+    expect(inner.calls).toEqual([]);
+  });
+});
 
 describe('chain access over HTTP (13.7.3)', () => {
   it('sends a JSON-RPC POST to --rpc and reads the balance', async () => {
