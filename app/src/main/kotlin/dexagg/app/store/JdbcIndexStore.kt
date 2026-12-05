@@ -183,6 +183,16 @@ class JdbcIndexStore(
         Unit
     }
 
+    override fun isEmpty(): Boolean =
+        guard("check saved data") {
+            !jdbc
+                .sql(
+                    "SELECT EXISTS (SELECT 1 FROM dexagg.pool) OR EXISTS (SELECT 1 FROM dexagg.token) " +
+                        "OR EXISTS (SELECT 1 FROM dexagg.index_state)",
+                ).query(Boolean::class.java)
+                .single()
+        }
+
     private fun <T> guard(
         what: String,
         block: () -> T,

@@ -47,6 +47,9 @@ data class AmountUpdate(
 object IndexStateKeys {
     const val FIRST_INDEXING_ENDED_AT = "first_indexing_ended_at"
     const val LAST_DISCOVERY_AT = "last_discovery_at"
+
+    /** The network the saved data belongs to: `mainnet` or `devnet`, in lower case (architecture.md 13.6). */
+    const val NETWORK = "network"
 }
 
 /** A saved-data failure, for example a database error. The indexer logs it and goes on with its memory data. */
@@ -92,6 +95,24 @@ interface IndexStore {
         key: String,
         value: String,
     )
+
+    /**
+     * True when the store holds no pool, no token, and no state key (architecture.md 7.10, 13.6).
+     *
+     * The default checks all three kinds of saved data. A real store overrides it with one query; a test store needs
+     * no code for it.
+     */
+    fun isEmpty(): Boolean {
+        var hasPool = false
+        loadPools { hasPool = true }
+        if (hasPool) return false
+        if (loadTokens().isNotEmpty()) return false
+        return listOf(
+            IndexStateKeys.FIRST_INDEXING_ENDED_AT,
+            IndexStateKeys.LAST_DISCOVERY_AT,
+            IndexStateKeys.NETWORK,
+        ).all { getState(it) == null }
+    }
 
     companion object {
         /** The most rows in one batch write. */
