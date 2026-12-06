@@ -24,6 +24,11 @@ This version of the tool makes the test tokens of a set:
   metadata account (`DEXAGG Test Token N`, symbol `TST1` to `TST6`, empty URI),
   and the supply of 1,000,000,000 tokens in the key's token account. It saves
   each address in `sets.json` as soon as it exists, and it skips what exists;
+* it decides the supply by the mint's supply, not by the amount in the key's
+  token account. When the mint's supply is less than 1,000,000,000 tokens, the
+  run mints only the difference into the key's token account. Pools and stock
+  take tokens out of that account, so a run after them mints nothing and no
+  supply changes;
 * after making a metadata account, it reads the symbol back by the rule of
   `architecture.md` 6.2. If the symbol does not come back, it stops and makes
   no more tokens (PD-13).

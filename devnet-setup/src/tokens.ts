@@ -6,6 +6,10 @@
  * exists is skipped. After each part the token record is saved, so a run that
  * stops keeps what it made and a later run goes on from there.
  *
+ * The supply counts as made when the mint's supply is 1,000,000,000 tokens or
+ * more (13.7.5). The amount in the key's token account decides nothing: pools
+ * and stock take tokens out of it, and a later run must not mint them again.
+ *
  * The symbol is read back from the new metadata account with the 6.2 rule
  * before the next token is made. If the Metaplex program does not give the
  * symbol, the run stops: no token is made without its symbol (PD-13).
@@ -80,9 +84,18 @@ export async function makeMissingTokens(set: SetRecord, deps: TokenStepDeps): Pr
       save(record);
     }
 
-    // 3. The supply in the key's token account (13.7.4): 1,000,000,000 tokens.
-    const currentAmount = await deps.chain.getTokenAccountAmount(mint, deps.authority);
-    const missingAmount = TEST_TOKEN_SUPPLY - (currentAmount ?? 0n);
+    // 3. The supply (13.7.4, 13.7.5): the mint's supply decides what is made,
+    //    never the amount in the key's token account. Pools and stock take
+    //    tokens out of that account, so a later run must not mint them again.
+    const mintInfo = await deps.chain.getMint(mint);
+    if (mintInfo === null) {
+      throw new ChainError(
+        `The mint ${mint} of ${symbol} is not on devnet, although the result file has it. ` +
+          'Make a new set with --new-set.',
+        'getMint',
+      );
+    }
+    const missingAmount = TEST_TOKEN_SUPPLY - mintInfo.supply;
     if (missingAmount > 0n) {
       await deps.chain.mintSupply(mint, deps.authority, missingAmount);
     }
