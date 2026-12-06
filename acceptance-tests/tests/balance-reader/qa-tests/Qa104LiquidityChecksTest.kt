@@ -17,6 +17,8 @@ import dexagg.solana.indexer.price.PriceRunner
 import dexagg.solana.indexer.read.ReadQueue
 import dexagg.solana.indexer.registry.PoolRegistry
 import dexagg.solana.indexer.registry.RegistryPool
+import dexagg.solana.indexer.store.AmountUpdate
+import dexagg.solana.indexer.store.IndexStore
 import dexagg.solana.indexer.store.InMemoryIndexStore
 import dexagg.solana.indexer.store.Saver
 import dexagg.solana.rpc.Account
@@ -63,6 +65,7 @@ class Qa104LiquidityChecksTest {
     private lateinit var client: SolanaRpcClient
     private lateinit var recording: RecordingRpc
     private lateinit var store: InMemoryIndexStore
+    private lateinit var recordingStore: RecordingStore
     private lateinit var registry: PoolRegistry
     private lateinit var saver: Saver
     private lateinit var tokenData: TokenData
@@ -80,8 +83,9 @@ class Qa104LiquidityChecksTest {
         client = SolanaRpcClient("fake", server.url, Duration.ofSeconds(30))
         recording = RecordingRpc(client)
         store = InMemoryIndexStore()
+        recordingStore = RecordingStore(store)
         registry = PoolRegistry()
-        saver = Saver(registry, store, clock)
+        saver = Saver(registry, recordingStore, clock)
         tokenData = TokenData(saver, clock)
     }
 
@@ -101,7 +105,7 @@ class Qa104LiquidityChecksTest {
         anchors: List<Pubkey>,
         limit: String = "10000",
     ): BalanceReader {
-        saver = Saver(registry, store, clock)
+        saver = Saver(registry, recordingStore, clock)
         tokenData = TokenData(saver, clock)
         queue = ReadQueue(recording, clock)
         queue.start()
@@ -433,9 +437,15 @@ class Qa104LiquidityChecksTest {
         }
         assertEquals(1, countRequested(pool.vaultA), "the kept checks are not sent before the gap ends")
 
-        // t = 60 s: the kept check goes out once.
+        // t = 60 s: the kept check goes out once. A new amount waits on the fake server before the send, and the
+        // test waits for it in the registry: a call in the request log is not the end of a read (technical
+        // standards 8), so only its answer shows that the t = 60 s check ended. Only then may the vault change.
+        putVault(pool.vaultA, usdc, AMM_AUTHORITY, 22_000_000_000L)
         assertEquals(1, sendAfterFiveSeconds(target), "the kept check is sent at t = 60 s")
-        waitFor("the kept check is made at t = 60 s") { countRequested(pool.vaultA) == 2 }
+        waitFor("the answer of the kept check at t = 60 s is applied") {
+            registry.get(pool.address)!!.amountA == BigInteger.valueOf(22_000_000_000L)
+        }
+        assertEquals(2, countRequested(pool.vaultA), "the kept check reads the vault once")
 
         // A change 1 s after the check is kept; the sends up to t = 70 s give no read.
         clock.moveBy(Duration.ofSeconds(1))
@@ -451,7 +461,11 @@ class Qa104LiquidityChecksTest {
         clock.moveBy(Duration.ofSeconds(49))
         assertEquals(now.plusSeconds(120), clock.instant())
         assertEquals(1, target.sendChecks(), "the kept check is sent when the 60 s end comes")
-        waitFor("the kept check is made") { countRequested(pool.vaultA) == 3 }
+        // Wait for the answer in the registry, not only for the call: the amount is put after the call is logged,
+        // on the read queue's own thread (technical standards 8).
+        waitFor("the kept check reads the vault's current amount") {
+            registry.get(pool.address)!!.amountA == BigInteger.valueOf(23_000_000_000L)
+        }
         assertEquals(
             BigInteger.valueOf(23_000_000_000L),
             registry.get(pool.address)!!.amountA,
@@ -597,6 +611,13 @@ class Qa104LiquidityChecksTest {
             recording.multipleAccounts.map { it.size },
             "the first call is full and the last holds the rest",
         )
+        // The reader notes the saver only after it has put every amount of an answer (architecture.md 7.6). A check
+        // that a value was not put must first see the end of the step (technical standards 8), so wait until the
+        // saver writes the note of the first pool: its answer would have put every amount by then, also amount B.
+        waitFor("the end of the first pool's check") {
+            saver.flush()
+            pools.first().address in recordingStore.savedAmounts
+        }
         assertFalse(countRequested(pools.first().vaultB) > 0, "the unpriced token's vault is never read")
         assertNull(registry.get(pools.first().address)!!.amountB, "the unpriced token's amount stays unknown")
     }
@@ -630,6 +651,21 @@ class Qa104LiquidityChecksTest {
         ): MultipleAccountsResult {
             multipleAccounts.add(addresses.toList())
             return inner.getMultipleAccounts(addresses, dataSlice)
+        }
+    }
+
+    /**
+     * A store that remembers every pool whose amounts the saver wrote. The balance reader notes the saver only after
+     * it has put every amount of an answer, so a written note of a pool marks the end of that answer (7.6).
+     */
+    private class RecordingStore(
+        private val inner: IndexStore,
+    ) : IndexStore by inner {
+        val savedAmounts = CopyOnWriteArrayList<Pubkey>()
+
+        override fun saveAmounts(updates: Collection<AmountUpdate>) {
+            updates.forEach { savedAmounts.add(it.address) }
+            inner.saveAmounts(updates)
         }
     }
 
