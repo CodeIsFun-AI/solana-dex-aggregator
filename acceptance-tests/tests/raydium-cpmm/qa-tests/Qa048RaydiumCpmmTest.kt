@@ -28,8 +28,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import dexagg.solana.dex.keys.Network
 
-private val ADAPTER: DexAdapter = dexagg.solana.dex.raydium.cpmm.RaydiumCpmmAdapter
+private val ADAPTER: DexAdapter = dexagg.solana.dex.raydium.cpmm.RaydiumCpmmAdapter(Network.MAINNET)
 private val PROGRAM = Pubkey.fromBase58("CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C")
 private val OTHER_OWNER = Pubkey.fromBase58("11111111111111111111111111111111")
 private val NOW = Instant.parse("2026-11-02T10:00:00Z")

@@ -21,6 +21,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import dexagg.solana.dex.keys.Network
 
 private val PROGRAM = Pubkey.fromBase58("CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK")
 private val OTHER_OWNER = Pubkey.fromBase58("11111111111111111111111111111111")
@@ -64,7 +65,7 @@ private fun startOf(name: String): Long = Regex("start (-?\\d+),").find(header(n
 
 private fun poolAddress(prefix: String) = headerAddress("$prefix-pool")
 
-private val ADAPTER = RaydiumClmmAdapter()
+private val ADAPTER = RaydiumClmmAdapter(Network.MAINNET)
 
 private fun staticOf(prefix: String): RaydiumClmmStatic {
     val decoded = ADAPTER.decodePool(poolAddress(prefix), account("$prefix-pool"))
@@ -189,11 +190,11 @@ class Qa049RaydiumClmmTest {
             val s = staticOf(p.prefix)
             val pool = account("${p.prefix}-pool")
             for (n in 0..2) {
-                val got = RaydiumClmmAdapter(n).liveAccounts(s, pool, emptyMap())
+                val got = RaydiumClmmAdapter(Network.MAINNET, n).liveAccounts(s, pool, emptyMap())
                 assertEquals(expectedLive(p.prefix, n), got, "N=$n")
             }
             assertEquals(3, RaydiumClmmAdapter.DEFAULT_NEXT_TICK_ARRAYS)
-            assertEquals(ADAPTER.liveAccounts(s, pool, emptyMap()), RaydiumClmmAdapter(3).liveAccounts(s, pool, emptyMap()))
+            assertEquals(ADAPTER.liveAccounts(s, pool, emptyMap()), RaydiumClmmAdapter(Network.MAINNET, 3).liveAccounts(s, pool, emptyMap()))
         }
     }
 

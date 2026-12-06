@@ -1,6 +1,5 @@
 package dexagg.solana.dex.raydium.clmm
 
-import dexagg.solana.dex.keys.NetworkAddresses
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.keys.findProgramAddress
 import java.math.BigInteger
@@ -32,7 +31,7 @@ object ClmmTickArrays {
     fun tickArrayAddress(
         pool: Pubkey,
         startIndex: Long,
-        programId: Pubkey = NetworkAddresses.MAINNET.raydiumClmm,
+        programId: Pubkey,
     ): Pubkey {
         val index = ByteBuffer.allocate(4).putInt(startIndex.toInt()).array()
         return findProgramAddress(listOf(TICK_ARRAY_SEED, pool.toBytes(), index), programId).address
@@ -41,7 +40,7 @@ object ClmmTickArrays {
     /** The address of the bitmap extension of [pool]: seeds `"pool_tick_array_bitmap_extension"`, pool. */
     fun bitmapExtensionAddress(
         pool: Pubkey,
-        programId: Pubkey = NetworkAddresses.MAINNET.raydiumClmm,
+        programId: Pubkey,
     ): Pubkey = findProgramAddress(listOf(EXTENSION_SEED, pool.toBytes()), programId).address
 
     /**

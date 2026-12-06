@@ -30,6 +30,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import dexagg.solana.dex.keys.Network
 
 private val PROGRAM = Pubkey.fromBase58("whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc")
 private val MILLION: BigInteger = BigInteger.valueOf(1_000_000)
@@ -64,7 +65,7 @@ private fun le(d: ByteArray, offset: Int, length: Int, signed: Boolean = false):
 
 private fun bi(v: Long) = BigInteger.valueOf(v)
 
-private val ADAPTER = OrcaWhirlpoolsAdapter()
+private val ADAPTER = OrcaWhirlpoolsAdapter(Network.MAINNET)
 
 /** What the adapter reads: the pool account and a mutable map of live accounts. */
 private class Read(val static: OrcaWhirlpoolsStatic, val poolAccount: SolanaAccount, val accounts: MutableMap<Pubkey, SolanaAccount?>, val f: Fx)

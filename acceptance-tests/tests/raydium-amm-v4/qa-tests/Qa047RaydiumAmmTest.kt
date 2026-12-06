@@ -27,8 +27,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import dexagg.solana.dex.keys.Network
 
-private val ADAPTER: DexAdapter = RaydiumAmmAdapter
+private val ADAPTER: DexAdapter = RaydiumAmmAdapter(Network.MAINNET)
 private val PROGRAM = Pubkey.fromBase58("675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8")
 private val OTHER_OWNER = Pubkey.fromBase58("11111111111111111111111111111111")
 private val WSOL = "So11111111111111111111111111111111111111112"

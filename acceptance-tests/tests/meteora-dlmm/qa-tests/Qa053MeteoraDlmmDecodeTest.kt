@@ -21,6 +21,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import dexagg.solana.dex.keys.Network
 
 private val PROGRAM = Pubkey.fromBase58("LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo")
 private val OTHER_OWNER = Pubkey.fromBase58("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA")
@@ -79,7 +80,7 @@ private fun key(
     offset: Int,
 ) = Pubkey.fromBytes(d.copyOfRange(offset, offset + 32))
 
-private fun adapter(n: Int? = null) = if (n == null) MeteoraDlmmAdapter() else MeteoraDlmmAdapter(n)
+private fun adapter(n: Int? = null) = if (n == null) MeteoraDlmmAdapter(Network.MAINNET) else MeteoraDlmmAdapter(Network.MAINNET, n)
 
 private fun pairOf(f: Fx) = saved("${f.name}-pair")
 
@@ -155,7 +156,7 @@ private fun craftedExt(
     return SolanaAccount(owner, d)
 }
 
-private val CRAFT_EXT_ADDR = DlmmBinArrays.bitmapExtensionAddress(CRAFT_ADDR)
+private val CRAFT_EXT_ADDR = DlmmBinArrays.bitmapExtensionAddress(CRAFT_ADDR, PROGRAM)
 
 private fun craftedLive(
     a: MeteoraDlmmAdapter,
@@ -165,7 +166,7 @@ private fun craftedLive(
 
 private fun craftedExpected(indexes: List<Long>): List<Pubkey> {
     val p = CRAFT_PAIR.bytes
-    return listOf(key(p, 152), key(p, 184), CRAFT_EXT_ADDR) + indexes.map { DlmmBinArrays.binArrayAddress(CRAFT_ADDR, it) }
+    return listOf(key(p, 152), key(p, 184), CRAFT_EXT_ADDR) + indexes.map { DlmmBinArrays.binArrayAddress(CRAFT_ADDR, it, PROGRAM) }
 }
 
 class Qa053MeteoraDlmmDecodeTest {
@@ -174,7 +175,7 @@ class Qa053MeteoraDlmmDecodeTest {
         val s = pairOf(BS10)
         val d = s.bytes
         assertEquals(904, d.size)
-        val p = assertNotNull(DlmmDecoder.pair(acc(s)))
+        val p = assertNotNull(DlmmDecoder.pair(acc(s), PROGRAM))
         assertEquals(le(d, 8, 2).toInt(), p.staticParameters.baseFactor)
         assertEquals(le(d, 10, 2).toInt(), p.staticParameters.filterPeriod)
         assertEquals(le(d, 12, 2).toInt(), p.staticParameters.decayPeriod)
@@ -213,7 +214,7 @@ class Qa053MeteoraDlmmDecodeTest {
         for (f in listOf(BS4, BS2)) {
             val s = pairOf(f)
             val d = s.bytes
-            val p = assertNotNull(DlmmDecoder.pair(acc(s)), f.name)
+            val p = assertNotNull(DlmmDecoder.pair(acc(s), PROGRAM), f.name)
             assertEquals(leSigned(d, 76, 4).toInt(), p.activeId, f.name)
             assertEquals(Math.floorDiv(p.activeId, 70).toLong(), f.activeIndex, f.name)
             assertEquals(le(d, 80, 2).toInt(), p.binStep, f.name)
@@ -229,11 +230,11 @@ class Qa053MeteoraDlmmDecodeTest {
             assertEquals(key(d, 184), p.reserveY, f.name)
             assertEquals(le(d, 584, 128), p.binArrayBitmap, f.name)
         }
-        assertEquals(4, assertNotNull(DlmmDecoder.pair(acc(pairOf(BS4)))).binStep)
-        assertEquals(2, assertNotNull(DlmmDecoder.pair(acc(pairOf(BS2)))).binStep)
+        assertEquals(4, assertNotNull(DlmmDecoder.pair(acc(pairOf(BS4)), PROGRAM)).binStep)
+        assertEquals(2, assertNotNull(DlmmDecoder.pair(acc(pairOf(BS2)), PROGRAM)).binStep)
         // the pair bitmap of the first pair is read bit by bit in the same way as QA reads it
         for (f in ALL) {
-            val p = assertNotNull(DlmmDecoder.pair(acc(pairOf(f))))
+            val p = assertNotNull(DlmmDecoder.pair(acc(pairOf(f)), PROGRAM))
             val set = (0 until 1024).filter { p.binArrayBitmap.testBit(it) }.map { it - 512L }.toSet()
             assertEquals(rawPairIndexes(pairOf(f).bytes), set, f.name)
         }
@@ -244,7 +245,7 @@ class Qa053MeteoraDlmmDecodeTest {
         for (f in ALL) {
             val s = extOf(f)
             assertEquals(1576, s.bytes.size, f.name)
-            val e = assertNotNull(DlmmDecoder.bitmapExtension(acc(s)), f.name)
+            val e = assertNotNull(DlmmDecoder.bitmapExtension(acc(s), PROGRAM), f.name)
             assertEquals(Pubkey.fromBase58(f.address), e.lbPair, f.name)
             assertEquals(key(s.bytes, 8), e.lbPair, f.name)
             assertEquals(12, e.positive.size)
@@ -269,7 +270,7 @@ class Qa053MeteoraDlmmDecodeTest {
                 val s = saved(arrayFile(f, idx))
                 val d = s.bytes
                 assertEquals(10136, d.size)
-                val a = assertNotNull(DlmmDecoder.binArray(acc(s)), "${f.name} $idx")
+                val a = assertNotNull(DlmmDecoder.binArray(acc(s), PROGRAM), "${f.name} $idx")
                 assertEquals(idx, a.index)
                 assertEquals(leSigned(d, 8, 8).toLong(), a.index)
                 assertEquals(pairAddr, a.lbPair)
@@ -290,7 +291,7 @@ class Qa053MeteoraDlmmDecodeTest {
         }
         assertEquals(21, count)
         // at least one array holds liquidity
-        val act = assertNotNull(DlmmDecoder.binArray(acc(saved(arrayFile(BS10, -35)))))
+        val act = assertNotNull(DlmmDecoder.binArray(acc(saved(arrayFile(BS10, -35))), PROGRAM))
         assertTrue(act.bins.any { it.amountX.signum() > 0 || it.amountY.signum() > 0 })
     }
 
@@ -298,9 +299,9 @@ class Qa053MeteoraDlmmDecodeTest {
     fun `Q-053-5 SOLANADEXA-53 tech bin array and extension addresses equal the addresses on chain`() {
         for (f in ALL) {
             val pair = Pubkey.fromBase58(f.address)
-            assertEquals(extOf(f).address, DlmmBinArrays.bitmapExtensionAddress(pair), f.name)
+            assertEquals(extOf(f).address, DlmmBinArrays.bitmapExtensionAddress(pair, PROGRAM), f.name)
             for (idx in f.arrays) {
-                assertEquals(saved(arrayFile(f, idx)).address, DlmmBinArrays.binArrayAddress(pair, idx), "${f.name} $idx")
+                assertEquals(saved(arrayFile(f, idx)).address, DlmmBinArrays.binArrayAddress(pair, idx, PROGRAM), "${f.name} $idx")
             }
         }
     }
@@ -384,7 +385,7 @@ class Qa053MeteoraDlmmDecodeTest {
                 val ids = listOf(f.activeIndex) + up + down
                 val expected =
                     listOf(key(pair, 152), key(pair, 184), extOf(f).address) +
-                        ids.map { DlmmBinArrays.binArrayAddress(Pubkey.fromBase58(f.address), it) }
+                        ids.map { DlmmBinArrays.binArrayAddress(Pubkey.fromBase58(f.address), it, PROGRAM) }
                 assertEquals(expected, live, "${f.name} n=$n")
             }
         }
@@ -417,18 +418,18 @@ class Qa053MeteoraDlmmDecodeTest {
         // wrong owner
         for (d in all) {
             val a = SolanaAccount(OTHER_OWNER, d)
-            assertNull(DlmmDecoder.pair(a))
-            assertNull(DlmmDecoder.bitmapExtension(a))
-            assertNull(DlmmDecoder.binArray(a))
+            assertNull(DlmmDecoder.pair(a, PROGRAM))
+            assertNull(DlmmDecoder.bitmapExtension(a, PROGRAM))
+            assertNull(DlmmDecoder.binArray(a, PROGRAM))
             assertNull(adapter().decodePool(Pubkey.fromBase58(BS10.address), a))
         }
         // each decoder only takes its own type
-        assertNull(DlmmDecoder.pair(SolanaAccount(PROGRAM, ext)))
-        assertNull(DlmmDecoder.pair(SolanaAccount(PROGRAM, arr)))
-        assertNull(DlmmDecoder.bitmapExtension(SolanaAccount(PROGRAM, pair)))
-        assertNull(DlmmDecoder.bitmapExtension(SolanaAccount(PROGRAM, arr)))
-        assertNull(DlmmDecoder.binArray(SolanaAccount(PROGRAM, pair)))
-        assertNull(DlmmDecoder.binArray(SolanaAccount(PROGRAM, ext)))
+        assertNull(DlmmDecoder.pair(SolanaAccount(PROGRAM, ext), PROGRAM))
+        assertNull(DlmmDecoder.pair(SolanaAccount(PROGRAM, arr), PROGRAM))
+        assertNull(DlmmDecoder.bitmapExtension(SolanaAccount(PROGRAM, pair), PROGRAM))
+        assertNull(DlmmDecoder.bitmapExtension(SolanaAccount(PROGRAM, arr), PROGRAM))
+        assertNull(DlmmDecoder.binArray(SolanaAccount(PROGRAM, pair), PROGRAM))
+        assertNull(DlmmDecoder.binArray(SolanaAccount(PROGRAM, ext), PROGRAM))
         assertNull(adapter().decodePool(Pubkey.fromBase58(BS10.address), SolanaAccount(PROGRAM, ext)))
         assertNull(adapter().decodePool(Pubkey.fromBase58(BS10.address), SolanaAccount(PROGRAM, arr)))
         // every cut length, and one byte more; every single tag byte changed
@@ -436,9 +437,9 @@ class Qa053MeteoraDlmmDecodeTest {
             fun dec(b: ByteArray): Any? {
                 val a = SolanaAccount(PROGRAM, b)
                 return when (which) {
-                    0 -> DlmmDecoder.pair(a)
-                    1 -> DlmmDecoder.bitmapExtension(a)
-                    else -> DlmmDecoder.binArray(a)
+                    0 -> DlmmDecoder.pair(a, PROGRAM)
+                    1 -> DlmmDecoder.bitmapExtension(a, PROGRAM)
+                    else -> DlmmDecoder.binArray(a, PROGRAM)
                 }
             }
             assertNotNull(dec(d))

@@ -44,6 +44,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import dexagg.solana.dex.keys.Network
 
 /**
  * QA acceptance tests of SOLANADEXA-104: a liquidity check is kept and the due checks are sent together every 5 s
@@ -56,7 +57,7 @@ import kotlin.test.assertTrue
 class Qa104LiquidityChecksTest {
     private val now = Instant.parse("2026-11-17T10:00:00Z")
     private val clock = MovedClock(now)
-    private val adapters: List<DexAdapter> = listOf(RaydiumAmmAdapter, RaydiumCpmmAdapter, RaydiumClmmAdapter())
+    private val adapters: List<DexAdapter> = listOf(RaydiumAmmAdapter(Network.MAINNET), RaydiumCpmmAdapter(Network.MAINNET), RaydiumClmmAdapter(Network.MAINNET))
 
     private lateinit var server: FakeRpcServer
     private lateinit var client: SolanaRpcClient
@@ -125,6 +126,7 @@ class Qa104LiquidityChecksTest {
             adapters,
             anchors,
             Duration.ofHours(24),
+            network = Network.MAINNET,
         ).also { reader = it }
     }
 
@@ -179,7 +181,7 @@ class Qa104LiquidityChecksTest {
         pcVault.toBytes().copyInto(data, 368)
         coinMint.toBytes().copyInto(data, 400)
         pcMint.toBytes().copyInto(data, 432)
-        return FakeAccount(address.toBase58(), RaydiumAmmAdapter.programId.toBase58(), 1, false, data)
+        return FakeAccount(address.toBase58(), RaydiumAmmAdapter(Network.MAINNET).programId.toBase58(), 1, false, data)
     }
 
     private fun putU64(
@@ -214,7 +216,7 @@ class Qa104LiquidityChecksTest {
         accounts[address] = account
         putVault(vaultA, mintA, AMM_AUTHORITY, amountA)
         putVault(vaultB, mintB, AMM_AUTHORITY, amountB)
-        registry.add(PoolKeys(address, RaydiumAmmAdapter.dexName, mintA, mintB, vaultA, vaultB))
+        registry.add(PoolKeys(address, RaydiumAmmAdapter(Network.MAINNET).dexName, mintA, mintB, vaultA, vaultB))
         return TestPool(address, mintA, mintB, vaultA, vaultB)
     }
 
@@ -228,7 +230,7 @@ class Qa104LiquidityChecksTest {
         spot: PriceFraction? = null,
     ): Pubkey {
         val address = key()
-        target.add(PoolKeys(address, RaydiumAmmAdapter.dexName, mintA, mintB, key(), key()))
+        target.add(PoolKeys(address, RaydiumAmmAdapter(Network.MAINNET).dexName, mintA, mintB, key(), key()))
         target.setAmounts(address, amountA, amountB, now)
         if (spot != null) target.setSpotPrice(address, spot)
         return address
@@ -416,7 +418,7 @@ class Qa104LiquidityChecksTest {
         // t = 0 s: one change, one check.
         putVault(pool.vaultA, usdc, AMM_AUTHORITY, 21_000_000_000L)
         repeat(5) { target.onPoolChanged(pool.address, accountOf(pool.address)) }
-        target.onNewPools(listOf(PoolKeys(pool.address, RaydiumAmmAdapter.dexName, pool.mintA, pool.mintB, pool.vaultA, pool.vaultB)))
+        target.onNewPools(listOf(PoolKeys(pool.address, RaydiumAmmAdapter(Network.MAINNET).dexName, pool.mintA, pool.mintB, pool.vaultA, pool.vaultB)))
         assertEquals(1, target.sendChecks(), "the first check is due")
         waitFor("the first check reads the raised amount") {
             registry.get(pool.address)!!.amountA == BigInteger.valueOf(21_000_000_000L)

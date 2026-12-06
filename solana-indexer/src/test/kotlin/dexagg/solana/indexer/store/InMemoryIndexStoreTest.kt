@@ -6,6 +6,7 @@ import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -70,10 +71,28 @@ class InMemoryIndexStoreTest {
     }
 
     @Test
+    fun `isEmpty is true only with no pool, no token, and no state key`() {
+        val store = InMemoryIndexStore()
+        assertTrue(store.isEmpty())
+
+        store.savePools(listOf(pool(1)))
+        assertFalse(store.isEmpty(), "a pool is saved data")
+
+        val empty = InMemoryIndexStore()
+        empty.saveTokens(listOf(StoredToken(key(1), key(2), 6, "USDC", at)))
+        assertFalse(empty.isEmpty(), "only a token row is saved data")
+
+        val stateOnly = InMemoryIndexStore()
+        stateOnly.setState(IndexStateKeys.NETWORK, "mainnet")
+        assertFalse(stateOnly.isEmpty(), "only a state key is saved data")
+    }
+
+    @Test
     fun `failWith makes operations throw`() {
         val store = InMemoryIndexStore()
         store.failWith = IndexStoreException("down")
         assertFailsWith<IndexStoreException> { store.loadTokens() }
         assertFailsWith<IndexStoreException> { store.savePools(listOf(pool(1))) }
+        assertFailsWith<IndexStoreException> { store.isEmpty() }
     }
 }

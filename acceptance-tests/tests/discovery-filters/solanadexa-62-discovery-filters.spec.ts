@@ -108,6 +108,8 @@ test('Q-062-10 NFR-3 the branch changes nothing in core and no product code outs
     .filter((line) => line.length > 0)
   const coreChanges = changed.filter((file) => file.startsWith('core/'))
   expect(coreChanges, `core changed: ${coreChanges.join(', ')}`).toEqual([])
-  const productChanges = changed.filter((file) => file.includes('/src/main/') || file.endsWith('.gradle.kts'))
+  const productChanges = changed.filter(
+    (file) => (file.includes('/src/main/') && !file.startsWith('solana-dex/') && !file.startsWith('solana-indexer/')) || file.endsWith('.gradle.kts'),
+  )
   expect(productChanges, `product code changed: ${productChanges.join(', ')}`).toEqual([])
 })

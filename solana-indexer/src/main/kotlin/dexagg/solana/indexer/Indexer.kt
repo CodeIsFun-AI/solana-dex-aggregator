@@ -81,7 +81,7 @@ class Indexer(
     private val clock: Clock,
     private val settings: IndexerSettings,
     /** The network whose program addresses and vault authorities the parts use (architecture.md 13.2). */
-    private val network: Network = Network.MAINNET,
+    private val network: Network,
     /** How long the very first start waits before it scans a failed DEX again (7.8 step 2); fixed in code. */
     private val discoveryRetryDelay: Duration = Duration.ofMinutes(1),
 ) : AutoCloseable {

@@ -1,6 +1,7 @@
 package dexagg.solana.dex.raydium.clmm
 
 import dexagg.core.market.QuoteResult
+import dexagg.solana.dex.keys.Network
 import dexagg.solana.dex.keys.ProgramIds
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.pool.BuildContext
@@ -21,7 +22,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class RaydiumClmmSwapTest {
-    private val adapter = RaydiumClmmAdapter()
+    private val adapter = RaydiumClmmAdapter(Network.MAINNET)
     private val owner = adapter.programId
     private val noFee = MintData(6, null, null)
     private val chainTime = Instant.parse("2026-01-01T00:00:00Z")
@@ -79,9 +80,9 @@ class RaydiumClmmSwapTest {
         accounts[static.vaultA] = SolanaAccount(ProgramIds.SPL_TOKEN, fixture("${f.name}-vault0"))
         accounts[static.vaultB] = SolanaAccount(ProgramIds.SPL_TOKEN, fixture("${f.name}-vault1"))
         accounts[static.ammConfig] = account("${f.name}-config")
-        accounts[ClmmTickArrays.bitmapExtensionAddress(static.address)] = account("${f.name}-bitmap-extension")
+        accounts[ClmmTickArrays.bitmapExtensionAddress(static.address, owner)] = account("${f.name}-bitmap-extension")
         for (start in f.tickArrayStarts) {
-            accounts[ClmmTickArrays.tickArrayAddress(static.address, start)] = account(tickArrayFile(f, start))
+            accounts[ClmmTickArrays.tickArrayAddress(static.address, start, owner)] = account(tickArrayFile(f, start))
         }
         return Read(static, poolAccount, accounts)
     }
@@ -193,7 +194,7 @@ class RaydiumClmmSwapTest {
     @Test
     fun `a pool with no read tick array gives NotEnoughLiquidity in both directions`() {
         val read = read(ts10)
-        for (start in ts10.tickArrayStarts) read.accounts.remove(ClmmTickArrays.tickArrayAddress(read.static.address, start))
+        for (start in ts10.tickArrayStarts) read.accounts.remove(ClmmTickArrays.tickArrayAddress(read.static.address, start, owner))
         val pool = built(read)
         assertEquals(QuoteResult.NotEnoughLiquidity, quoteAtoB(pool, 1_000))
         assertEquals(QuoteResult.NotEnoughLiquidity, pool.quote(pool.tokenB, BigInteger.valueOf(1_000)))
@@ -208,14 +209,14 @@ class RaydiumClmmSwapTest {
         for (missing in listOf<SolanaAccount?>(null, SolanaAccount(owner, ByteArray(10)))) {
             val read = read(ts10)
             // the fresh bitmap marks the array at -24600, but it is not in accounts; the arrays at -25200 and -25800 are
-            read.accounts[ClmmTickArrays.tickArrayAddress(read.static.address, -24600)] = missing
+            read.accounts[ClmmTickArrays.tickArrayAddress(read.static.address, -24600, owner)] = missing
             val pool = built(read)
             assertEquals(QuoteResult.NotEnoughLiquidity, quoteAtoB(pool, amount))
             // a small swap inside the first array does not need it
             assertEquals(quoteAtoB(full, 1_000_000_000), quoteAtoB(pool, 1_000_000_000))
         }
         val absent = read(ts10)
-        absent.accounts.remove(ClmmTickArrays.tickArrayAddress(absent.static.address, -24600))
+        absent.accounts.remove(ClmmTickArrays.tickArrayAddress(absent.static.address, -24600, owner))
         assertEquals(QuoteResult.NotEnoughLiquidity, quoteAtoB(built(absent), amount))
     }
 
@@ -223,17 +224,17 @@ class RaydiumClmmSwapTest {
     fun `bitmap safety - a tick array of another pool or another start index stops the swap`() {
         val read = read(ts10)
         val other = account(tickArrayFile(ts10, -25200))
-        read.accounts[ClmmTickArrays.tickArrayAddress(read.static.address, -24600)] = other
+        read.accounts[ClmmTickArrays.tickArrayAddress(read.static.address, -24600, owner)] = other
         assertEquals(QuoteResult.NotEnoughLiquidity, quoteAtoB(built(read), 300_000_000_000L))
     }
 
     @Test
     fun `a tick with limit orders ends the swap there and the rest is NotEnoughLiquidity`() {
         val read = read(ts10)
-        val address = ClmmTickArrays.tickArrayAddress(read.static.address, -24000)
+        val address = ClmmTickArrays.tickArrayAddress(read.static.address, -24000, owner)
         val original = read.accounts.getValue(address)!!
         val array = assertNotNullArray(original)
-        val pool = ClmmDecoder.pool(read.poolAccount)!!
+        val pool = ClmmDecoder.pool(read.poolAccount, owner)!!
         val index = array.ticks.indexOfLast { it.initialized && it.tick <= pool.tickCurrent }
         val data = original.data.copyOf()
         val base = ClmmLayout.TICK_ARRAY_TICKS + index * ClmmLayout.TICK_STATE_SIZE
@@ -247,7 +248,7 @@ class RaydiumClmmSwapTest {
         assertEquals(QuoteResult.NotEnoughLiquidity, quoteAtoB(withOrders, 250_000_000))
     }
 
-    private fun assertNotNullArray(account: SolanaAccount) = checkNotNull(ClmmDecoder.tickArray(account))
+    private fun assertNotNullArray(account: SolanaAccount) = checkNotNull(ClmmDecoder.tickArray(account, owner))
 
     // ---- build failures ----
 

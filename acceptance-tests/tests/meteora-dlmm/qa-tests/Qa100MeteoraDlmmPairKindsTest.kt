@@ -41,6 +41,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import dexagg.solana.dex.keys.Network
+import dexagg.solana.dex.meteora.dlmm.qasupport.PROGRAM
 
 private const val LIMIT_ORDER_POOL = "sol-usdc-bs10"
 private const val MINTING_POOL = "sol-usdc-bs10-liquidity-mining"
@@ -132,24 +134,24 @@ class Qa100MeteoraDlmmPairKindsTest {
     fun `Q-100-4 F-11 AC 1 real pairs decode to the right pair kind`() {
         for (fx in ALL) {
             val w = World(fx)
-            val pair = assertNotNull(DlmmDecoder.pair(acc(w.pair)), fx.name)
+            val pair = assertNotNull(DlmmDecoder.pair(acc(w.pair), PROGRAM), fx.name)
             assertEquals(0, pair.functionType, fx.name)
             assertEquals(0, pair.collectFeeMode, fx.name)
             assertTrue(pair.rewardMints.all { it == DlmmPair.NO_REWARD_MINT }, "${fx.name}: the saved pairs have no reward mint")
             assertEquals(DlmmPairKind.LIMIT_ORDER, pair.kind, fx.name)
             // The adapter's own decode still gives the keys of the pair.
-            assertNotNull(MeteoraDlmmAdapter().decodePool(w.address, acc(w.pair)), fx.name)
+            assertNotNull(MeteoraDlmmAdapter(Network.MAINNET).decodePool(w.address, acc(w.pair)), fx.name)
         }
         // A real mainnet pair with byte 35 = 0 and reward 0 mint set is a liquidity mining pair (architecture.md 6.5).
         val reward = saved("reward-pair")
-        val pair = assertNotNull(DlmmDecoder.pair(acc(reward.bytes)), "reward-pair")
+        val pair = assertNotNull(DlmmDecoder.pair(acc(reward.bytes), PROGRAM), "reward-pair")
         assertEquals(0, pair.functionType)
         assertEquals(Pubkey.fromBase58("LFG1ezantSY2LPX8jRz2qa31pPEhpwN9msFDzZw4T9Q"), pair.rewardMints[0])
         assertEquals(DlmmPair.NO_REWARD_MINT, pair.rewardMints[1])
         assertEquals(DlmmPairKind.LIQUIDITY_MINING, pair.kind)
         // Byte 35 = 1 alone is also a liquidity mining pair.
         val w = World(BS10)
-        assertEquals(DlmmPairKind.LIQUIDITY_MINING, assertNotNull(DlmmDecoder.pair(acc(liquidityMiningPair(w.pair)))).kind)
+        assertEquals(DlmmPairKind.LIQUIDITY_MINING, assertNotNull(DlmmDecoder.pair(acc(liquidityMiningPair(w.pair)), PROGRAM)).kind)
     }
 
     @Test

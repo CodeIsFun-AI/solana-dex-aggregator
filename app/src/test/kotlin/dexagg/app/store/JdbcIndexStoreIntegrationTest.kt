@@ -18,6 +18,7 @@ import java.math.BigInteger
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -155,6 +156,22 @@ class JdbcIndexStoreIntegrationTest {
         store.setState(IndexStateKeys.FIRST_INDEXING_ENDED_AT, at.toString())
         store.setState(IndexStateKeys.FIRST_INDEXING_ENDED_AT, "2026-11-04T00:00:00Z")
         assertEquals("2026-11-04T00:00:00Z", store.getState(IndexStateKeys.FIRST_INDEXING_ENDED_AT))
+    }
+
+    @Test
+    fun `SOLANADEXA-90 isEmpty is true only with no pool, no token, and no state key`() {
+        assertTrue(store.isEmpty())
+
+        store.savePools(listOf(pool(1)))
+        assertFalse(store.isEmpty(), "a pool is saved data")
+
+        jdbc.execute("TRUNCATE dexagg.pool, dexagg.token, dexagg.index_state")
+        store.saveTokens(listOf(StoredToken(key(1), key(2), 6, "USDC", at)))
+        assertFalse(store.isEmpty(), "only a token row is saved data")
+
+        jdbc.execute("TRUNCATE dexagg.pool, dexagg.token, dexagg.index_state")
+        store.setState(IndexStateKeys.NETWORK, "mainnet")
+        assertFalse(store.isEmpty(), "only a state key is saved data")
     }
 
     @Test

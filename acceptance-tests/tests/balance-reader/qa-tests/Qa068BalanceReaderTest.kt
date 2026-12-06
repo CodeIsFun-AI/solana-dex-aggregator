@@ -53,6 +53,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import dexagg.solana.dex.keys.Network
 
 /**
  * QA acceptance tests of SOLANADEXA-68: the balance reader (architecture.md 7.5).
@@ -65,7 +66,7 @@ import kotlin.test.assertTrue
 class Qa068BalanceReaderTest {
     private val now = Instant.parse("2026-11-17T10:00:00Z")
     private val clock = MovedClock(now)
-    private val adapters: List<DexAdapter> = listOf(RaydiumAmmAdapter, RaydiumCpmmAdapter, RaydiumClmmAdapter())
+    private val adapters: List<DexAdapter> = listOf(RaydiumAmmAdapter(Network.MAINNET), RaydiumCpmmAdapter(Network.MAINNET), RaydiumClmmAdapter(Network.MAINNET))
 
     private lateinit var server: FakeRpcServer
     private lateinit var client: SolanaRpcClient
@@ -143,6 +144,7 @@ class Qa068BalanceReaderTest {
             Duration.ofSeconds(60),
             sweepTick,
             firstPassListener,
+            Network.MAINNET,
         ).also { reader = it }
     }
 
@@ -197,7 +199,7 @@ class Qa068BalanceReaderTest {
         pcVault.toBytes().copyInto(data, 368)
         coinMint.toBytes().copyInto(data, 400)
         pcMint.toBytes().copyInto(data, 432)
-        return FakeAccount(address.toBase58(), RaydiumAmmAdapter.programId.toBase58(), 1, false, data)
+        return FakeAccount(address.toBase58(), RaydiumAmmAdapter(Network.MAINNET).programId.toBase58(), 1, false, data)
     }
 
     private fun cpmmAccount(
@@ -214,7 +216,7 @@ class Qa068BalanceReaderTest {
         vault1.toBytes().copyInto(data, 104)
         mint0.toBytes().copyInto(data, 168)
         mint1.toBytes().copyInto(data, 200)
-        return FakeAccount(address.toBase58(), RaydiumCpmmAdapter.programId.toBase58(), 1, false, data)
+        return FakeAccount(address.toBase58(), RaydiumCpmmAdapter(Network.MAINNET).programId.toBase58(), 1, false, data)
     }
 
     private fun clmmAccount(
@@ -230,7 +232,7 @@ class Qa068BalanceReaderTest {
         mintB.toBytes().copyInto(data, CLMM_MINT_1)
         vaultA.toBytes().copyInto(data, CLMM_VAULT_0)
         vaultB.toBytes().copyInto(data, CLMM_VAULT_1)
-        return FakeAccount(address.toBase58(), RaydiumClmmAdapter().programId.toBase58(), 1, false, data)
+        return FakeAccount(address.toBase58(), RaydiumClmmAdapter(Network.MAINNET).programId.toBase58(), 1, false, data)
     }
 
     private fun fixture(name: String): ByteArray {
@@ -280,7 +282,7 @@ class Qa068BalanceReaderTest {
         accounts[address] = account
         putVault(vaultA, mintA, AMM_AUTHORITY, amountA)
         putVault(vaultB, mintB, AMM_AUTHORITY, amountB)
-        registry.add(PoolKeys(address, RaydiumAmmAdapter.dexName, mintA, mintB, vaultA, vaultB))
+        registry.add(PoolKeys(address, RaydiumAmmAdapter(Network.MAINNET).dexName, mintA, mintB, vaultA, vaultB))
         saver.noteNewPools(listOf(address))
         return TestPool(address, mintA, mintB, vaultA, vaultB)
     }
@@ -299,7 +301,7 @@ class Qa068BalanceReaderTest {
         accounts[address] = account
         putVault(vaultA, mintA, CPMM_AUTHORITY, amountA)
         putVault(vaultB, mintB, CPMM_AUTHORITY, amountB)
-        registry.add(PoolKeys(address, RaydiumCpmmAdapter.dexName, mintA, mintB, vaultA, vaultB))
+        registry.add(PoolKeys(address, RaydiumCpmmAdapter(Network.MAINNET).dexName, mintA, mintB, vaultA, vaultB))
         saver.noteNewPools(listOf(address))
         return TestPool(address, mintA, mintB, vaultA, vaultB)
     }
@@ -319,7 +321,7 @@ class Qa068BalanceReaderTest {
         // A CLMM pool owns its vaults, so they come from getMultipleAccounts (architecture.md 7.5).
         putVault(vaultA, mintA, address, amountA)
         putVault(vaultB, mintB, address, amountB)
-        registry.add(PoolKeys(address, RaydiumClmmAdapter().dexName, mintA, mintB, vaultA, vaultB))
+        registry.add(PoolKeys(address, RaydiumClmmAdapter(Network.MAINNET).dexName, mintA, mintB, vaultA, vaultB))
         saver.noteNewPools(listOf(address))
         return TestPool(address, mintA, mintB, vaultA, vaultB)
     }
@@ -355,7 +357,7 @@ class Qa068BalanceReaderTest {
         stream =
             StreamPool(
                 listOf(StreamProvider("fake", RpcProviderKind.FREE, server.wsUrl)),
-                listOf(ProgramSubscription(RaydiumAmmAdapter.programId.toBase58(), listOf(AccountFilter.DataSize(752)))),
+                listOf(ProgramSubscription(RaydiumAmmAdapter(Network.MAINNET).programId.toBase58(), listOf(AccountFilter.DataSize(752)))),
                 { event ->
                     if (event is StreamEvent.AccountChanged) {
                         target.onPoolChanged(Pubkey.fromBase58(event.address), event.account)
@@ -515,7 +517,7 @@ class Qa068BalanceReaderTest {
         val account = accountOf(pool.address)
         putVault(pool.vaultA, usdc, AMM_AUTHORITY, 21_000_000_000L)
         repeat(5) { target.onPoolChanged(pool.address, account) }
-        target.onNewPools(listOf(pool.keys(RaydiumAmmAdapter.dexName)))
+        target.onNewPools(listOf(pool.keys(RaydiumAmmAdapter(Network.MAINNET).dexName)))
         // SOLANADEXA-104: the check is kept and goes out with the next 5 s send (architecture.md 7.5).
         waitFor("the first check is due") { target.isCheckDue(pool.address) }
         clock.moveBy(Duration.ofSeconds(5))
@@ -740,7 +742,7 @@ class Qa068BalanceReaderTest {
         // Discovery finds a new pool after the first pass and gives it to the reader.
         val newPool = ammPool(usdc, BalanceReader.WRAPPED_SOL, 50_000_000_000L, 100_000_000_000L)
         recording.multipleAccounts.clear()
-        target.onNewPools(listOf(newPool.keys(RaydiumAmmAdapter.dexName)))
+        target.onNewPools(listOf(newPool.keys(RaydiumAmmAdapter(Network.MAINNET).dexName)))
         // SOLANADEXA-104: the new pool's check is kept and sent with the next 5 s send (architecture.md 7.5).
         waitFor("the new pool's check is due") { target.isCheckDue(newPool.address) }
         clock.moveBy(Duration.ofSeconds(5))

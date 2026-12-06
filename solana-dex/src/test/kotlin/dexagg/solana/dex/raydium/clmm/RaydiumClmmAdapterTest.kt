@@ -1,5 +1,6 @@
 package dexagg.solana.dex.raydium.clmm
 
+import dexagg.solana.dex.keys.Network
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.pool.BuildContext
 import dexagg.solana.dex.pool.BuildResult
@@ -16,7 +17,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RaydiumClmmAdapterTest {
-    private val adapter = RaydiumClmmAdapter()
+    private val adapter = RaydiumClmmAdapter(Network.MAINNET)
     private val owner = adapter.programId
 
     private class Fixture(
@@ -91,7 +92,7 @@ class RaydiumClmmAdapterTest {
     private fun lastWithExtension(
         poolAddress: String,
         extension: SolanaAccount,
-    ): Map<Pubkey, SolanaAccount?> = mapOf(ClmmTickArrays.bitmapExtensionAddress(key(poolAddress)) to extension)
+    ): Map<Pubkey, SolanaAccount?> = mapOf(ClmmTickArrays.bitmapExtensionAddress(key(poolAddress), owner) to extension)
 
     private fun staticOf(f: Fixture) = assertNotNull(adapter.decodePool(key(f.address), pool(f))) as RaydiumClmmStatic
 
@@ -99,7 +100,7 @@ class RaydiumClmmAdapterTest {
 
     @Test
     fun `F-11 AC 1 CLMM pool state of a real mainnet pool decodes to the expected values`() {
-        val state = assertNotNull(ClmmDecoder.pool(pool(ts1)))
+        val state = assertNotNull(ClmmDecoder.pool(pool(ts1), owner))
         assertEquals(key("So11111111111111111111111111111111111111112"), state.mintA)
         assertEquals(key("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"), state.mintB)
         assertEquals(key("6P4tvbzRY6Bh3MiWDHuLqyHywovsRwRpfskPvyeSoHsz"), state.vaultA)
@@ -114,7 +115,7 @@ class RaydiumClmmAdapterTest {
         assertEquals(0, state.status)
         assertEquals(BigInteger.ZERO, state.openTime)
         assertEquals(264, state.tickArrayBitmap.bitCount())
-        val second = assertNotNull(ClmmDecoder.pool(pool(ts10)))
+        val second = assertNotNull(ClmmDecoder.pool(pool(ts10), owner))
         assertEquals(10, second.tickSpacing)
         assertEquals(-23890, second.tickCurrent)
         assertEquals(BigInteger("1308638460408"), second.liquidity)
@@ -124,26 +125,26 @@ class RaydiumClmmAdapterTest {
 
     @Test
     fun `F-11 AC 1 CLMM config of real pools decodes to the expected fee rates`() {
-        val first = assertNotNull(ClmmDecoder.config(account("sol-usdc-ts1-config")))
+        val first = assertNotNull(ClmmDecoder.config(account("sol-usdc-ts1-config"), owner))
         assertEquals(ClmmAmmConfig(4, 120000, 100, 1, 40000), first)
-        val second = assertNotNull(ClmmDecoder.config(account("sol-usdc-ts10-config")))
+        val second = assertNotNull(ClmmDecoder.config(account("sol-usdc-ts10-config"), owner))
         assertEquals(ClmmAmmConfig(2, 120000, 500, 10, 40000), second)
     }
 
     @Test
     fun `F-11 AC 1 CLMM bitmap extension of a real pool decodes and belongs to the pool`() {
-        val extension = assertNotNull(ClmmDecoder.bitmapExtension(account("sol-usdc-ts1-bitmap-extension")))
+        val extension = assertNotNull(ClmmDecoder.bitmapExtension(account("sol-usdc-ts1-bitmap-extension"), owner))
         assertEquals(key(ts1.address), extension.poolId)
         assertEquals(14, extension.positive.size)
         assertEquals(14, extension.negative.size)
         assertTrue((extension.positive + extension.negative).any { it.signum() != 0 })
-        val empty = assertNotNull(ClmmDecoder.bitmapExtension(account("sol-usdc-ts10-bitmap-extension")))
+        val empty = assertNotNull(ClmmDecoder.bitmapExtension(account("sol-usdc-ts10-bitmap-extension"), owner))
         assertTrue((empty.positive + empty.negative).all { it.signum() == 0 })
     }
 
     @Test
     fun `F-11 AC 1 CLMM tick array of a real pool decodes to the expected ticks`() {
-        val array = assertNotNull(ClmmDecoder.tickArray(account(tickArrayFile(ts1, -23940))))
+        val array = assertNotNull(ClmmDecoder.tickArray(account(tickArrayFile(ts1, -23940)), owner))
         assertEquals(key(ts1.address), array.poolId)
         assertEquals(-23940, array.startTickIndex)
         assertEquals(60, array.ticks.size)
@@ -152,7 +153,7 @@ class RaydiumClmmAdapterTest {
         assertEquals(listOf(37), initialized.map { it.index })
         assertEquals(ClmmTick(-23903, BigInteger("23476012"), true), array.ticks[37])
 
-        val wide = assertNotNull(ClmmDecoder.tickArray(account(tickArrayFile(ts10, -24000))))
+        val wide = assertNotNull(ClmmDecoder.tickArray(account(tickArrayFile(ts10, -24000)), owner))
         assertEquals(-24000, wide.startTickIndex)
         assertEquals(34, wide.initializedTickCount)
         assertEquals(34, wide.ticks.count { it.initialized })
@@ -201,24 +202,24 @@ class RaydiumClmmAdapterTest {
             )
         for (account in bad) {
             assertNull(adapter.decodePool(address, account))
-            assertNull(ClmmDecoder.pool(account))
-            assertNull(ClmmDecoder.config(account))
-            assertNull(ClmmDecoder.tickArray(account))
-            assertNull(ClmmDecoder.bitmapExtension(account))
+            assertNull(ClmmDecoder.pool(account, owner))
+            assertNull(ClmmDecoder.config(account, owner))
+            assertNull(ClmmDecoder.tickArray(account, owner))
+            assertNull(ClmmDecoder.bitmapExtension(account, owner))
         }
         for (name in listOf("sol-usdc-ts1-config", "sol-usdc-ts1-bitmap-extension", tickArrayFile(ts1, -23940))) {
             val data = fixture(name)
             val wrongOwner = SolanaAccount(key("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"), data)
             val cut = SolanaAccount(owner, data.copyOf(data.size - 1))
             for (account in listOf(wrongOwner, cut)) {
-                assertNull(ClmmDecoder.config(account))
-                assertNull(ClmmDecoder.tickArray(account))
-                assertNull(ClmmDecoder.bitmapExtension(account))
+                assertNull(ClmmDecoder.config(account, owner))
+                assertNull(ClmmDecoder.tickArray(account, owner))
+                assertNull(ClmmDecoder.bitmapExtension(account, owner))
             }
         }
         // a config is not a pool, a pool is not a tick array
-        assertNull(ClmmDecoder.pool(account("sol-usdc-ts1-config")))
-        assertNull(ClmmDecoder.tickArray(pool(ts1)))
+        assertNull(ClmmDecoder.pool(account("sol-usdc-ts1-config"), owner))
+        assertNull(ClmmDecoder.tickArray(pool(ts1), owner))
     }
 
     @Test
@@ -249,22 +250,22 @@ class RaydiumClmmAdapterTest {
         for (f in listOf(ts1, ts10)) {
             val addresses = f.expectedLive.drop(4).map(::key)
             f.tickArrayStarts.forEachIndexed { index, start ->
-                val derived = ClmmTickArrays.tickArrayAddress(key(f.address), start)
+                val derived = ClmmTickArrays.tickArrayAddress(key(f.address), start, owner)
                 assertEquals(addresses[index], derived)
                 val file = tickArrayFile(f, start)
                 assertTrue(raw(file).contains("address $derived,"), "The fixture $file is the account at $derived")
-                val array = assertNotNull(ClmmDecoder.tickArray(account(file)))
+                val array = assertNotNull(ClmmDecoder.tickArray(account(file), owner))
                 assertEquals(start, array.startTickIndex.toLong())
                 assertEquals(key(f.address), array.poolId)
             }
         }
         assertEquals(
             key(ts1.expectedLive[3]),
-            ClmmTickArrays.bitmapExtensionAddress(key(ts1.address)),
+            ClmmTickArrays.bitmapExtensionAddress(key(ts1.address), owner),
         )
         assertEquals(
             key(ts10.expectedLive[3]),
-            ClmmTickArrays.bitmapExtensionAddress(key(ts10.address)),
+            ClmmTickArrays.bitmapExtensionAddress(key(ts10.address), owner),
         )
     }
 
@@ -272,10 +273,10 @@ class RaydiumClmmAdapterTest {
     fun `next tick arrays count is a constructor value`() {
         val static = staticOf(ts1)
         assertEquals(DEFAULT, RaydiumClmmAdapter.DEFAULT_NEXT_TICK_ARRAYS)
-        assertEquals(4 + 1, RaydiumClmmAdapter(0).liveAccounts(static, pool(ts1), emptyMap()).size)
-        val one = RaydiumClmmAdapter(1).liveAccounts(static, pool(ts1), emptyMap())
+        assertEquals(4 + 1, RaydiumClmmAdapter(Network.MAINNET, 0).liveAccounts(static, pool(ts1), emptyMap()).size)
+        val one = RaydiumClmmAdapter(Network.MAINNET, 1).liveAccounts(static, pool(ts1), emptyMap())
         assertEquals(listOf(0, 1, 2, 3, 4, 5, 8).map { ts1.expectedLive[it] }.map(::key), one)
-        assertEquals(4 + 1 + 2 * 5, RaydiumClmmAdapter(5).liveAccounts(static, pool(ts1), emptyMap()).size)
+        assertEquals(4 + 1 + 2 * 5, RaydiumClmmAdapter(Network.MAINNET, 5).liveAccounts(static, pool(ts1), emptyMap()).size)
     }
 
     // ---- bitmaps (hand-made data, rules of the program) ----
@@ -358,7 +359,7 @@ class RaydiumClmmAdapterTest {
         // current array start: floor(40,000 / 60) * 60 = 39,960; no array above; arrays below at 31,920 then 31,020
         val expectedStarts = listOf(39_960L, 31_920L, 31_020L)
         assertEquals(
-            ts1.expectedLive.take(4).map(::key) + expectedStarts.map { ClmmTickArrays.tickArrayAddress(pool, it) },
+            ts1.expectedLive.take(4).map(::key) + expectedStarts.map { ClmmTickArrays.tickArrayAddress(pool, it, owner) },
             live,
         )
         // without the extension only the current array is named

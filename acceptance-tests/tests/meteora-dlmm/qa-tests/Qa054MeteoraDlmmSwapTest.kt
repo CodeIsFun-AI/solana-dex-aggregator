@@ -43,6 +43,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import dexagg.solana.dex.keys.Network
 
 class Qa054MeteoraDlmmSwapTest {
     @Test
@@ -356,7 +357,7 @@ class Qa054MeteoraDlmmSwapTest {
     fun `Q-054-17 tech buildPool and quote never throw on broken or cut chain data`() {
         val w = World(BS10)
         val t = w.lastUpdate + 20
-        val adapter = MeteoraDlmmAdapter()
+        val adapter = MeteoraDlmmAdapter(Network.MAINNET)
         val st = w.staticData(adapter)
         val ctx = w.context(t)
         // cut pair, wrong owner, empty bin array, cut bin array

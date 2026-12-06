@@ -36,6 +36,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import dexagg.solana.dex.keys.Network
 
 private val Q64: BigInteger = BigInteger.ONE.shiftLeft(64)
 private val MILLION: BigInteger = BigInteger.valueOf(1_000_000)
@@ -54,7 +55,7 @@ private fun fixtureBytes(file: String): ByteArray {
     return Base64.getDecoder().decode(text.filterNot { it.startsWith("#") || it.isBlank() }.joinToString(""))
 }
 
-private val ADAPTER = RaydiumClmmAdapter()
+private val ADAPTER = RaydiumClmmAdapter(Network.MAINNET)
 private val PROGRAM = ADAPTER.programId
 
 private fun acc(file: String) = SolanaAccount(PROGRAM, fixtureBytes("raydium-clmm-$file"))
@@ -69,8 +70,8 @@ private fun read(f: Fx, poolAccount: SolanaAccount = acc("${f.name}-pool"), skip
     accounts[static.vaultA] = SolanaAccount(ProgramIds.SPL_TOKEN, fixtureBytes("raydium-clmm-${f.name}-vault0"))
     accounts[static.vaultB] = SolanaAccount(ProgramIds.SPL_TOKEN, fixtureBytes("raydium-clmm-${f.name}-vault1"))
     accounts[static.ammConfig] = acc("${f.name}-config")
-    accounts[ClmmTickArrays.bitmapExtensionAddress(static.address)] = acc("${f.name}-bitmap-extension")
-    for (s in f.starts) if (s !in skip) accounts[ClmmTickArrays.tickArrayAddress(static.address, s)] = acc(arrayFile(f, s))
+    accounts[ClmmTickArrays.bitmapExtensionAddress(static.address, PROGRAM)] = acc("${f.name}-bitmap-extension")
+    for (s in f.starts) if (s !in skip) accounts[ClmmTickArrays.tickArrayAddress(static.address, s, PROGRAM)] = acc(arrayFile(f, s))
     return Read(static, poolAccount, accounts)
 }
 
@@ -323,7 +324,7 @@ class Qa050RaydiumClmmSwapTest {
         val c = ctxOf(f)
         val full = pool(read(f))
         val r = read(f, skip = setOf(missing))
-        if (nullInsteadOfAbsent) r.accounts[ClmmTickArrays.tickArrayAddress(r.static.address, missing)] = null
+        if (nullInsteadOfAbsent) r.accounts[ClmmTickArrays.tickArrayAddress(r.static.address, missing, PROGRAM)] = null
         val gap = pool(r)
         val perArray = 60L * f.spacing
         val currentStart = Math.floorDiv(c.state.tickCurrent.toLong(), perArray) * perArray
@@ -384,7 +385,7 @@ class Qa050RaydiumClmmSwapTest {
     }
 
     private fun lastWith(f: Fx, extension: ByteArray): Map<Pubkey, SolanaAccount?> {
-        val address = ClmmTickArrays.bitmapExtensionAddress(Pubkey.fromBase58(f.address))
+        val address = ClmmTickArrays.bitmapExtensionAddress(Pubkey.fromBase58(f.address), PROGRAM)
         return mapOf(address to SolanaAccount(PROGRAM, extension))
     }
 
@@ -393,7 +394,7 @@ class Qa050RaydiumClmmSwapTest {
         val f = TS1
         val static = ADAPTER.decodePool(Pubkey.fromBase58(f.address), acc("${f.name}-pool")) as RaydiumClmmStatic
         val poolKey = Pubkey.fromBase58(f.address)
-        fun array(start: Long) = ClmmTickArrays.tickArrayAddress(poolKey, start)
+        fun array(start: Long) = ClmmTickArrays.tickArrayAddress(poolKey, start, PROGRAM)
         val base = fixtureBytes("raydium-clmm-${f.name}-bitmap-extension").copyOf()
         for (i in 40 until base.size) base[i] = 0
 
@@ -478,7 +479,7 @@ class Qa050RaydiumClmmSwapTest {
             val data = fixtureBytes("raydium-clmm-${f.name}-tickarray${if (currentStart < 0) "m" else "p"}${Math.abs(currentStart)}").copyOf()
             data[44 + index * 168 + 124] = 1 // orders_amount of that tick
             val r = read(f)
-            r.accounts[ClmmTickArrays.tickArrayAddress(r.static.address, currentStart)] = SolanaAccount(PROGRAM, data)
+            r.accounts[ClmmTickArrays.tickArrayAddress(r.static.address, currentStart, PROGRAM)] = SolanaAccount(PROGRAM, data)
             val p = pool(r)
             val full = pool(read(f))
             val edge = ClmmSqrtMath.sqrtPriceAtTick(target.tick)

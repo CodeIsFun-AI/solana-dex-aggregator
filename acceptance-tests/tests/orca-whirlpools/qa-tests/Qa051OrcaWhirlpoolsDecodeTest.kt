@@ -23,6 +23,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import dexagg.solana.dex.keys.Network
 
 private val PROGRAM = Pubkey.fromBase58("whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc")
 private val OTHER_OWNER = Pubkey.fromBase58("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA")
@@ -94,7 +95,7 @@ private fun key(
     offset: Int,
 ) = Pubkey.fromBytes(d.copyOfRange(offset, offset + 32))
 
-private fun adapter(n: Int? = null) = if (n == null) OrcaWhirlpoolsAdapter() else OrcaWhirlpoolsAdapter(n)
+private fun adapter(n: Int? = null) = if (n == null) OrcaWhirlpoolsAdapter(Network.MAINNET) else OrcaWhirlpoolsAdapter(Network.MAINNET, n)
 
 private fun poolOf(f: Fx) = saved("${f.name}-pool")
 
@@ -122,7 +123,7 @@ class Qa051OrcaWhirlpoolsDecodeTest {
         val s = poolOf(NORMAL)
         val d = s.bytes
         assertEquals(653, d.size)
-        val pool = assertNotNull(WhirlpoolDecoder.pool(acc(s)))
+        val pool = assertNotNull(WhirlpoolDecoder.pool(acc(s), PROGRAM))
         assertEquals(key(d, 8), pool.config)
         assertEquals(le(d, 41, 2).toInt(), pool.tickSpacing)
         assertEquals(4, pool.tickSpacing)
@@ -155,7 +156,7 @@ class Qa051OrcaWhirlpoolsDecodeTest {
     fun `Q-051-2 F-11 AC 1 a real adaptive fee pool decodes and is marked adaptive`() {
         val s = poolOf(ADAPTIVE)
         val d = s.bytes
-        val pool = assertNotNull(WhirlpoolDecoder.pool(acc(s)))
+        val pool = assertNotNull(WhirlpoolDecoder.pool(acc(s), PROGRAM))
         assertEquals(1, pool.tickSpacing)
         assertEquals(le(d, 43, 2).toInt(), pool.feeTierIndex)
         assertTrue(pool.feeTierIndex != pool.tickSpacing)
@@ -208,7 +209,7 @@ class Qa051OrcaWhirlpoolsDecodeTest {
         for (f in ALL) {
             for (start in f.arrays) {
                 val s = saved(arrayFile(f, start))
-                val array = assertNotNull(WhirlpoolDecoder.tickArray(acc(s)), "array $start of ${f.name}")
+                val array = assertNotNull(WhirlpoolDecoder.tickArray(acc(s), PROGRAM), "array $start of ${f.name}")
                 val (rawStart, rawPool, rawTicks) = rawArray(s.bytes)
                 assertEquals(start.toInt(), rawStart)
                 assertEquals(rawStart, array.startTickIndex)
@@ -234,7 +235,7 @@ class Qa051OrcaWhirlpoolsDecodeTest {
         val s = saved("${ADAPTIVE.name}-oracle")
         val d = s.bytes
         assertEquals(254, d.size)
-        val o = assertNotNull(WhirlpoolDecoder.oracle(acc(s)))
+        val o = assertNotNull(WhirlpoolDecoder.oracle(acc(s), PROGRAM))
         assertEquals(Pubkey.fromBase58(ADAPTIVE.address), o.whirlpool)
         assertEquals(key(d, 8), o.whirlpool)
         assertEquals(le(d, 40, 8), o.tradeEnableTimestamp)
@@ -329,12 +330,12 @@ class Qa051OrcaWhirlpoolsDecodeTest {
         val a = adapter()
         for (f in ALL) {
             val p = poolOf(f)
-            assertNull(WhirlpoolDecoder.pool(acc(p, OTHER_OWNER)))
+            assertNull(WhirlpoolDecoder.pool(acc(p, OTHER_OWNER), PROGRAM))
             assertNull(a.decodePool(p.address, acc(p, OTHER_OWNER)))
             assertNull(a.decodePool(p.address, acc(p, Pubkey.fromBase58("11111111111111111111111111111111"))))
-            for (start in f.arrays) assertNull(WhirlpoolDecoder.tickArray(acc(saved(arrayFile(f, start)), OTHER_OWNER)))
+            for (start in f.arrays) assertNull(WhirlpoolDecoder.tickArray(acc(saved(arrayFile(f, start)), OTHER_OWNER), PROGRAM))
         }
-        assertNull(WhirlpoolDecoder.oracle(acc(saved("${ADAPTIVE.name}-oracle"), OTHER_OWNER)))
+        assertNull(WhirlpoolDecoder.oracle(acc(saved("${ADAPTIVE.name}-oracle"), OTHER_OWNER), PROGRAM))
         // a vault (token account) is not a pool, whoever owns it
         val vault = saved("${NORMAL.name}-vaulta")
         assertNull(a.decodePool(vault.address, acc(vault)))
@@ -361,14 +362,14 @@ class Qa051OrcaWhirlpoolsDecodeTest {
             val p = poolOf(f)
             for ((label, data) in mutations(p.bytes)) {
                 val account = SolanaAccount(PROGRAM, data)
-                assertNull(WhirlpoolDecoder.pool(account), "pool $label")
+                assertNull(WhirlpoolDecoder.pool(account, PROGRAM), "pool $label")
                 assertNull(a.decodePool(p.address, account), "decodePool $label")
             }
             for (start in f.arrays) {
                 val s = saved(arrayFile(f, start))
                 // fixed format has an exact size; every cut of any array must not crash
                 for ((label, data) in mutations(s.bytes)) {
-                    val r = runCatching { WhirlpoolDecoder.tickArray(SolanaAccount(PROGRAM, data)) }
+                    val r = runCatching { WhirlpoolDecoder.tickArray(SolanaAccount(PROGRAM, data), PROGRAM) }
                     assertTrue(r.isSuccess, "tick array ${f.name} $start $label threw ${r.exceptionOrNull()}")
                     if (label.startsWith("cut") || label == "empty" || label.startsWith("wrong tag") || label == "zeros") {
                         assertNull(r.getOrNull(), "tick array ${f.name} $start $label")
@@ -377,17 +378,17 @@ class Qa051OrcaWhirlpoolsDecodeTest {
             }
         }
         for ((label, data) in mutations(saved("${ADAPTIVE.name}-oracle").bytes)) {
-            val r = runCatching { WhirlpoolDecoder.oracle(SolanaAccount(PROGRAM, data)) }
+            val r = runCatching { WhirlpoolDecoder.oracle(SolanaAccount(PROGRAM, data), PROGRAM) }
             assertTrue(r.isSuccess, "oracle $label threw ${r.exceptionOrNull()}")
             assertNull(r.getOrNull(), "oracle $label")
         }
         // a pool is not a tick array or oracle and the other way round
-        assertNull(WhirlpoolDecoder.tickArray(acc(poolOf(NORMAL))))
-        assertNull(WhirlpoolDecoder.oracle(acc(poolOf(NORMAL))))
-        assertNull(WhirlpoolDecoder.pool(acc(saved(arrayFile(NORMAL, NORMAL.arrays[0])))))
-        assertNull(WhirlpoolDecoder.oracle(acc(saved(arrayFile(NORMAL, NORMAL.arrays[0])))))
-        assertNull(WhirlpoolDecoder.pool(acc(saved("${ADAPTIVE.name}-oracle"))))
-        assertNull(WhirlpoolDecoder.tickArray(acc(saved("${ADAPTIVE.name}-oracle"))))
+        assertNull(WhirlpoolDecoder.tickArray(acc(poolOf(NORMAL)), PROGRAM))
+        assertNull(WhirlpoolDecoder.oracle(acc(poolOf(NORMAL)), PROGRAM))
+        assertNull(WhirlpoolDecoder.pool(acc(saved(arrayFile(NORMAL, NORMAL.arrays[0]))), PROGRAM))
+        assertNull(WhirlpoolDecoder.oracle(acc(saved(arrayFile(NORMAL, NORMAL.arrays[0]))), PROGRAM))
+        assertNull(WhirlpoolDecoder.pool(acc(saved("${ADAPTIVE.name}-oracle")), PROGRAM))
+        assertNull(WhirlpoolDecoder.tickArray(acc(saved("${ADAPTIVE.name}-oracle")), PROGRAM))
     }
 
     @Test
@@ -398,13 +399,13 @@ class Qa051OrcaWhirlpoolsDecodeTest {
                 .firstOrNull { it.bytes.size != 9988 } ?: fail("no dynamic array fixture")
         val d = dynamicFile.bytes
         for (cut in 0 until d.size step 7) {
-            val r = runCatching { WhirlpoolDecoder.tickArray(SolanaAccount(PROGRAM, d.copyOf(cut))) }
+            val r = runCatching { WhirlpoolDecoder.tickArray(SolanaAccount(PROGRAM, d.copyOf(cut)), PROGRAM) }
             assertTrue(r.isSuccess, "cut $cut threw ${r.exceptionOrNull()}")
             assertNull(r.getOrNull(), "cut $cut gave an array")
         }
         // a bad tick flag in a dynamic array
         val bad = d.copyOf().also { it[60] = 7 }
-        assertTrue(runCatching { WhirlpoolDecoder.tickArray(SolanaAccount(PROGRAM, bad)) }.isSuccess)
+        assertTrue(runCatching { WhirlpoolDecoder.tickArray(SolanaAccount(PROGRAM, bad), PROGRAM) }.isSuccess)
     }
 
     @Test
@@ -474,7 +475,7 @@ class Qa051OrcaWhirlpoolsDecodeTest {
             assertEquals(Pubkey.fromBase58(f.address), p.address)
         }
         // one pool with an adaptive fee exists on mainnet and is saved
-        val adaptivePool = assertNotNull(WhirlpoolDecoder.pool(acc(poolOf(ADAPTIVE))))
+        val adaptivePool = assertNotNull(WhirlpoolDecoder.pool(acc(poolOf(ADAPTIVE)), PROGRAM))
         assertTrue(adaptivePool.usesAdaptiveFee)
     }
 

@@ -2,6 +2,7 @@ package dexagg.solana.dex.raydium.amm
 
 import dexagg.core.market.QuoteResult
 import dexagg.core.market.TokenId
+import dexagg.solana.dex.keys.Network
 import dexagg.solana.dex.keys.ProgramIds
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.pool.BuildContext
@@ -23,7 +24,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RaydiumAmmAdapterTest {
-    private val adapter = RaydiumAmmAdapter
+    private val adapter = RaydiumAmmAdapter(Network.MAINNET)
     private val owner = adapter.programId
 
     /** The fixture files name their source and slot in a first comment line. */
