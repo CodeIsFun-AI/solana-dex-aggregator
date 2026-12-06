@@ -1,6 +1,7 @@
 package dexagg.solana.dex.meteora.dlmm
 
 import dexagg.core.market.QuoteResult
+import dexagg.solana.dex.keys.Network
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.pool.BuildContext
 import dexagg.solana.dex.pool.BuildResult
@@ -18,7 +19,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class MeteoraDlmmSwapTest {
-    private val adapter = MeteoraDlmmAdapter()
+    private val adapter = MeteoraDlmmAdapter(Network.MAINNET)
     private val owner = adapter.programId
     private val noFee = MintData(6, null, null)
 
@@ -73,13 +74,13 @@ class MeteoraDlmmSwapTest {
     ): Read {
         val static = adapter.decodePool(key(f.address), poolAccount) as MeteoraDlmmStatic
         val accounts = mutableMapOf<Pubkey, SolanaAccount?>()
-        val extension = DlmmBinArrays.bitmapExtensionAddress(static.address)
+        val extension = DlmmBinArrays.bitmapExtensionAddress(static.address, owner)
         accounts[extension] = if (f.hasExtension) account("${f.name}-extension") else null
-        for (index in f.arrayIndexes) accounts[DlmmBinArrays.binArrayAddress(static.address, index)] = account(arrayFile(f, index))
+        for (index in f.arrayIndexes) accounts[DlmmBinArrays.binArrayAddress(static.address, index, owner)] = account(arrayFile(f, index))
         return Read(static, poolAccount, accounts)
     }
 
-    private fun lastUpdate(f: Fixture): Long = DlmmDecoder.pair(account("${f.name}-pair"))!!.variableParameters.lastUpdateTimestamp
+    private fun lastUpdate(f: Fixture): Long = DlmmDecoder.pair(account("${f.name}-pair"), owner)!!.variableParameters.lastUpdateTimestamp
 
     private fun context(
         mintDataB: MintData = noFee,
@@ -293,7 +294,7 @@ class MeteoraDlmmSwapTest {
                 account.data[base + DlmmLayout.BIN_LIMIT_ORDER_ASK_SIDE] = 0
             }
         }
-        val active = read.accounts.getValue(DlmmBinArrays.binArrayAddress(read.static.address, ACTIVE_ARRAY_INDEX))!!
+        val active = read.accounts.getValue(DlmmBinArrays.binArrayAddress(read.static.address, ACTIVE_ARRAY_INDEX, owner))!!
         val base = DlmmLayout.ARRAY_BINS + ACTIVE_BIN_OFFSET * DlmmLayout.BIN_SIZE
         val field = if (processed) DlmmLayout.BIN_PROCESSED_ORDER_REMAINING_AMOUNT else DlmmLayout.BIN_OPEN_ORDER_AMOUNT
         putU64(active.data, base + field, open)
@@ -449,7 +450,7 @@ class MeteoraDlmmSwapTest {
         assertIs<QuoteResult.Filled>(quoteAtoB(full, amount))
         for (missing in listOf<SolanaAccount?>(null, SolanaAccount(owner, ByteArray(10)))) {
             val read = read(bs4)
-            read.accounts[DlmmBinArrays.binArrayAddress(read.static.address, -87)] = missing
+            read.accounts[DlmmBinArrays.binArrayAddress(read.static.address, -87, owner)] = missing
             val pool = built(read)
             assertEquals(QuoteResult.NotEnoughLiquidity, quoteAtoB(pool, amount))
             // an amount that the active array can take is not changed
@@ -457,7 +458,7 @@ class MeteoraDlmmSwapTest {
         }
         // the array is not in the map at all
         val read = read(bs4)
-        read.accounts.remove(DlmmBinArrays.binArrayAddress(read.static.address, -87))
+        read.accounts.remove(DlmmBinArrays.binArrayAddress(read.static.address, -87, owner))
         assertEquals(QuoteResult.NotEnoughLiquidity, quoteAtoB(built(read), amount))
         // it never jumps over the missing array to the arrays behind it, even with a small gap input
         val big = quoteAtoB(built(read), 100_000_000_000_000L)
@@ -471,7 +472,7 @@ class MeteoraDlmmSwapTest {
         val amount = 300_000_000_000L
         assertIs<QuoteResult.Filled>(full.quote(full.tokenB, BigInteger.valueOf(amount)))
         // the active bin is in array -35; the swap up needs array -34 after it
-        read.accounts.remove(DlmmBinArrays.binArrayAddress(read.static.address, -34))
+        read.accounts.remove(DlmmBinArrays.binArrayAddress(read.static.address, -34, owner))
         val pool = built(read)
         assertEquals(QuoteResult.NotEnoughLiquidity, pool.quote(pool.tokenB, BigInteger.valueOf(amount)))
     }
@@ -480,19 +481,19 @@ class MeteoraDlmmSwapTest {
     fun `a bin array of another pair, or at another address, is not used`() {
         val read = read(bs4)
         val amount = 5_000_000_000_000L
-        read.accounts[DlmmBinArrays.binArrayAddress(read.static.address, -87)] = account(arrayFile(bs4, -88))
+        read.accounts[DlmmBinArrays.binArrayAddress(read.static.address, -87, owner)] = account(arrayFile(bs4, -88))
         assertEquals(QuoteResult.NotEnoughLiquidity, quoteAtoB(built(read), amount))
         val other = read(bs4)
         val data = fixture(arrayFile(bs4, -87)).copyOf()
         data[DlmmLayout.ARRAY_PAIR] = (data[DlmmLayout.ARRAY_PAIR] + 1).toByte()
-        other.accounts[DlmmBinArrays.binArrayAddress(other.static.address, -87)] = SolanaAccount(owner, data)
+        other.accounts[DlmmBinArrays.binArrayAddress(other.static.address, -87, owner)] = SolanaAccount(owner, data)
         assertEquals(QuoteResult.NotEnoughLiquidity, quoteAtoB(built(other), amount))
     }
 
     @Test
     fun `an unread or invalid bitmap extension stops the swap where the pair bitmap ends, an absent one has no arrays`() {
         val pair = read(bs2)
-        val extensionAddress = DlmmBinArrays.bitmapExtensionAddress(pair.static.address)
+        val extensionAddress = DlmmBinArrays.bitmapExtensionAddress(pair.static.address, owner)
         val full = built(pair)
         assertIs<QuoteResult.Filled>(full.quote(full.tokenB, BigInteger.valueOf(1_000_000)))
         val unread = read(bs2)

@@ -41,6 +41,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import dexagg.solana.dex.keys.Network
+import dexagg.solana.dex.meteora.dlmm.qasupport.PROGRAM
 
 private const val NEW_PAIR = "fee-mode-1-bs30"
 
@@ -251,7 +253,7 @@ class Qa101MeteoraDlmmFeeMode1Test {
             assertIs<BuildResult.Built>(w.build(w.lastUpdate + 20, feeMode1Pair(w.pair)), "$label with byte 36 = 1 must build")
         }
         val w = World(FEE1)
-        val pair = assertNotNull(DlmmDecoder.pair(acc(w.pair)), "the real pair")
+        val pair = assertNotNull(DlmmDecoder.pair(acc(w.pair), PROGRAM), "the real pair")
         assertEquals(1, pair.collectFeeMode, "the real pair has collect_fee_mode 1")
         assertEquals(DlmmPairKind.LIMIT_ORDER, pair.kind)
         assertIs<BuildResult.Built>(w.build(w.lastUpdate + 20), "the real fee mode 1 pair must build")

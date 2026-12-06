@@ -69,6 +69,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import dexagg.solana.dex.keys.Network
 
 /** A clock the test moves by hand (technical standards 8). */
 private class MovableClock(
@@ -995,6 +996,7 @@ class Qa071IndexerTest {
                         publishInterval = Duration.ofSeconds(1),
                         readConcurrency = 6,
                     ),
+                network = Network.MAINNET,
                 discoveryRetryDelay = discoveryRetryDelay,
             )
         indexerRef = created

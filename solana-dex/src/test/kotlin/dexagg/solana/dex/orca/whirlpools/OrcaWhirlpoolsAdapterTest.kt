@@ -1,5 +1,6 @@
 package dexagg.solana.dex.orca.whirlpools
 
+import dexagg.solana.dex.keys.Network
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.pool.SolanaAccount
 import org.junit.jupiter.api.Test
@@ -12,7 +13,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class OrcaWhirlpoolsAdapterTest {
-    private val adapter = OrcaWhirlpoolsAdapter()
+    private val adapter = OrcaWhirlpoolsAdapter(Network.MAINNET)
     private val owner = adapter.programId
 
     private val normalAddress = "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE"
@@ -42,7 +43,7 @@ class OrcaWhirlpoolsAdapterTest {
 
     @Test
     fun `F-11 AC 1 Whirlpool of a real mainnet pool decodes to the expected values`() {
-        val state = assertNotNull(WhirlpoolDecoder.pool(normalPool()))
+        val state = assertNotNull(WhirlpoolDecoder.pool(normalPool(), owner))
         assertEquals(key("2LecshUwdy9xi7meFgHtFJQNSKk4KdTrcpvaB56dP2NQ"), state.config)
         assertEquals(key(sol), state.mintA)
         assertEquals(key(usdc), state.mintB)
@@ -60,7 +61,7 @@ class OrcaWhirlpoolsAdapterTest {
 
     @Test
     fun `F-11 AC 1 Whirlpool with an adaptive fee tier decodes and is marked adaptive`() {
-        val state = assertNotNull(WhirlpoolDecoder.pool(adaptivePool()))
+        val state = assertNotNull(WhirlpoolDecoder.pool(adaptivePool(), owner))
         assertEquals(1, state.tickSpacing)
         assertEquals(1026, state.feeTierIndex)
         assertEquals(100, state.feeRate)
@@ -74,7 +75,7 @@ class OrcaWhirlpoolsAdapterTest {
 
     @Test
     fun `F-11 AC 1 fixed format tick array of a real pool decodes`() {
-        val array = assertNotNull(WhirlpoolDecoder.tickArray(account("sol-usdc-ts4-tickarraym23936")))
+        val array = assertNotNull(WhirlpoolDecoder.tickArray(account("sol-usdc-ts4-tickarraym23936"), owner))
         assertEquals(false, array.dynamic)
         assertEquals(-23936, array.startTickIndex)
         assertEquals(key(normalAddress), array.whirlpool)
@@ -86,7 +87,7 @@ class OrcaWhirlpoolsAdapterTest {
 
     @Test
     fun `F-11 AC 1 dynamic format tick array of a real pool decodes with its two initialized ticks`() {
-        val array = assertNotNull(WhirlpoolDecoder.tickArray(account("adaptive-ts1-tickarraym13376")))
+        val array = assertNotNull(WhirlpoolDecoder.tickArray(account("adaptive-ts1-tickarraym13376"), owner))
         assertEquals(true, array.dynamic)
         assertEquals(-13376, array.startTickIndex)
         assertEquals(key(adaptiveAddress), array.whirlpool)
@@ -95,7 +96,7 @@ class OrcaWhirlpoolsAdapterTest {
         assertEquals(listOf(61, 68), array.ticks.indices.filter { array.ticks[it].initialized })
         assertEquals(liquidity, array.ticks[61].liquidityNet)
         assertEquals(liquidity.negate(), array.ticks[68].liquidityNet)
-        val empty = assertNotNull(WhirlpoolDecoder.tickArray(account("adaptive-ts1-tickarraym13464")))
+        val empty = assertNotNull(WhirlpoolDecoder.tickArray(account("adaptive-ts1-tickarraym13464"), owner))
         assertEquals(true, empty.dynamic)
         assertEquals(-13464, empty.startTickIndex)
         assertTrue(empty.ticks.none { it.initialized })
@@ -103,7 +104,7 @@ class OrcaWhirlpoolsAdapterTest {
 
     @Test
     fun `F-11 AC 1 oracle of a real adaptive fee pool decodes`() {
-        val oracle = assertNotNull(WhirlpoolDecoder.oracle(account("adaptive-ts1-oracle")))
+        val oracle = assertNotNull(WhirlpoolDecoder.oracle(account("adaptive-ts1-oracle"), owner))
         assertEquals(key(adaptiveAddress), oracle.whirlpool)
         assertEquals(BigInteger.ZERO, oracle.tradeEnableTimestamp)
         assertEquals(WhirlpoolAdaptiveFeeConstants(30, 600, 5000, 90000, 880000, 1, 1), oracle.constants)
@@ -146,10 +147,10 @@ class OrcaWhirlpoolsAdapterTest {
     @Test
     fun `tick array and oracle addresses match the ones derived by a separate script`() {
         val pool = key(normalAddress)
-        assertEquals(key("99uf6aziV5imEaqsXRmiAg4wwDADZ3McWGYPZfjkgzLd"), WhirlpoolTickArrays.tickArrayAddress(pool, -23936))
+        assertEquals(key("99uf6aziV5imEaqsXRmiAg4wwDADZ3McWGYPZfjkgzLd"), WhirlpoolTickArrays.tickArrayAddress(pool, -23936, owner))
         assertEquals(
             key("VSfSBh4R8P8pL4haedRU2DMWCU8vbKcCdRcsz3YbRzS"),
-            WhirlpoolTickArrays.oracleAddress(key(adaptiveAddress)),
+            WhirlpoolTickArrays.oracleAddress(key(adaptiveAddress), owner),
         )
     }
 
@@ -194,8 +195,8 @@ class OrcaWhirlpoolsAdapterTest {
     fun `the number of next tick arrays is a constructor value`() {
         val static = assertNotNull(adapter.decodePool(key(normalAddress), normalPool()))
         assertEquals(3, OrcaWhirlpoolsAdapter.DEFAULT_NEXT_TICK_ARRAYS)
-        assertEquals(5, OrcaWhirlpoolsAdapter(1).liveAccounts(static, normalPool(), emptyMap()).size)
-        assertEquals(3, OrcaWhirlpoolsAdapter(0).liveAccounts(static, normalPool(), emptyMap()).size)
+        assertEquals(5, OrcaWhirlpoolsAdapter(Network.MAINNET, 1).liveAccounts(static, normalPool(), emptyMap()).size)
+        assertEquals(3, OrcaWhirlpoolsAdapter(Network.MAINNET, 0).liveAccounts(static, normalPool(), emptyMap()).size)
     }
 
     @Test
@@ -221,7 +222,7 @@ class OrcaWhirlpoolsAdapterTest {
         assertNull(adapter.decodePool(other, SolanaAccount(owner, ByteArray(653))))
         assertNull(adapter.decodePool(other, account("sol-usdc-ts4-vaulta")))
         assertNull(adapter.decodePool(other, account("adaptive-ts1-oracle")))
-        assertNull(WhirlpoolDecoder.pool(SolanaAccount(other, good.data)))
+        assertNull(WhirlpoolDecoder.pool(SolanaAccount(other, good.data), owner))
     }
 
     @Test
@@ -231,18 +232,18 @@ class OrcaWhirlpoolsAdapterTest {
         val oracle = fixture("adaptive-ts1-oracle")
         val stranger = key(normalAddress)
         for (data in listOf(fixed, dynamic)) {
-            assertNull(WhirlpoolDecoder.tickArray(SolanaAccount(stranger, data)))
-            assertNull(WhirlpoolDecoder.tickArray(SolanaAccount(owner, data.copyOf(data.size - 1))))
-            assertNull(WhirlpoolDecoder.tickArray(SolanaAccount(owner, data + 0)))
-            assertNull(WhirlpoolDecoder.tickArray(SolanaAccount(owner, data.copyOf(10))))
+            assertNull(WhirlpoolDecoder.tickArray(SolanaAccount(stranger, data), owner))
+            assertNull(WhirlpoolDecoder.tickArray(SolanaAccount(owner, data.copyOf(data.size - 1)), owner))
+            assertNull(WhirlpoolDecoder.tickArray(SolanaAccount(owner, data + 0), owner))
+            assertNull(WhirlpoolDecoder.tickArray(SolanaAccount(owner, data.copyOf(10)), owner))
         }
-        assertNull(WhirlpoolDecoder.tickArray(SolanaAccount(owner, ByteArray(0))))
+        assertNull(WhirlpoolDecoder.tickArray(SolanaAccount(owner, ByteArray(0)), owner))
         val badTag = dynamic.copyOf().also { it[WhirlpoolLayout.DYNAMIC_ARRAY_TICKS] = 7 }
-        assertNull(WhirlpoolDecoder.tickArray(SolanaAccount(owner, badTag)))
-        assertNull(WhirlpoolDecoder.oracle(SolanaAccount(stranger, oracle)))
-        assertNull(WhirlpoolDecoder.oracle(SolanaAccount(owner, oracle.copyOf(253))))
-        assertNull(WhirlpoolDecoder.oracle(SolanaAccount(owner, ByteArray(254))))
-        assertNull(WhirlpoolDecoder.oracle(SolanaAccount(owner, fixed)))
+        assertNull(WhirlpoolDecoder.tickArray(SolanaAccount(owner, badTag), owner))
+        assertNull(WhirlpoolDecoder.oracle(SolanaAccount(stranger, oracle), owner))
+        assertNull(WhirlpoolDecoder.oracle(SolanaAccount(owner, oracle.copyOf(253)), owner))
+        assertNull(WhirlpoolDecoder.oracle(SolanaAccount(owner, ByteArray(254)), owner))
+        assertNull(WhirlpoolDecoder.oracle(SolanaAccount(owner, fixed), owner))
     }
 
     @Test

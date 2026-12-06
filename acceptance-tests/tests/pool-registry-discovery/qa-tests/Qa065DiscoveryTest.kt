@@ -38,11 +38,12 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import dexagg.solana.dex.keys.Network
 
 /** QA acceptance tests of SOLANADEXA-65. Scenario IDs Q-065-n are the first word of each test name. */
 class Qa065DiscoveryTest {
     private val adapters: List<DexAdapter> =
-        listOf(RaydiumAmmAdapter, RaydiumCpmmAdapter, RaydiumClmmAdapter(), OrcaWhirlpoolsAdapter(), MeteoraDlmmAdapter())
+        listOf(RaydiumAmmAdapter(Network.MAINNET), RaydiumCpmmAdapter(Network.MAINNET), RaydiumClmmAdapter(Network.MAINNET), OrcaWhirlpoolsAdapter(Network.MAINNET), MeteoraDlmmAdapter(Network.MAINNET))
     private val now = Instant.parse("2026-11-03T12:00:00Z")
     private val clock = Clock.fixed(now, ZoneOffset.UTC)
     private lateinit var server: FakeRpcServer
@@ -379,7 +380,7 @@ class Qa065DiscoveryTest {
     fun `Q-065-13 the stream does not add an account that decodePool refuses`() {
         val svc = service()
         val data = ByteArray(752)
-        val owner = RaydiumAmmAdapter.programId.toBase58()
+        val owner = RaydiumAmmAdapter(Network.MAINNET).programId.toBase58()
         assertFalse(svc.addFromStream(key(1).toBase58(), Account(key(2).toBase58(), 1, false, data)))
         assertFalse(svc.addFromStream(key(3).toBase58(), Account(owner, 1, false, ByteArray(10))))
         assertFalse(svc.addFromStream("not-a-key", Account(owner, 1, false, data)))

@@ -1,5 +1,6 @@
 package dexagg.solana.dex.meteora.dlmm
 
+import dexagg.solana.dex.keys.Network
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.pool.SolanaAccount
 import org.junit.jupiter.api.Test
@@ -12,7 +13,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class MeteoraDlmmAdapterTest {
-    private val adapter = MeteoraDlmmAdapter()
+    private val adapter = MeteoraDlmmAdapter(Network.MAINNET)
     private val owner = adapter.programId
 
     private val sol = "So11111111111111111111111111111111111111112"
@@ -149,7 +150,7 @@ class MeteoraDlmmAdapterTest {
 
     @Test
     fun `F-11 AC 1 LbPair of a real mainnet pair decodes to the expected values`() {
-        val pair = assertNotNull(DlmmDecoder.pair(pool(pairA)))
+        val pair = assertNotNull(DlmmDecoder.pair(pool(pairA), owner))
         assertEquals(DlmmStaticParameters(10000, 30, 600, 5000, 40000, 350000, -43690, 43690, 1000, 0), pair.staticParameters)
         assertEquals(DlmmVariableParameters(10000, 0, -2390, 1793662263), pair.variableParameters)
         assertEquals(-2391, pair.activeId)
@@ -177,7 +178,7 @@ class MeteoraDlmmAdapterTest {
 
     @Test
     fun `F-11 AC 1 LbPair of a second real pair decodes`() {
-        val pair = assertNotNull(DlmmDecoder.pair(pool(pairB)))
+        val pair = assertNotNull(DlmmDecoder.pair(pool(pairB), owner))
         assertEquals(DlmmStaticParameters(10000, 30, 600, 5000, 120000, 300000, -109192, 109192, 1000, 0), pair.staticParameters)
         assertEquals(DlmmVariableParameters(12500, 2500, -5976, 1793662368), pair.variableParameters)
         assertEquals(-5975, pair.activeId)
@@ -192,7 +193,7 @@ class MeteoraDlmmAdapterTest {
 
     @Test
     fun `F-11 AC 1 LbPair with a pair type, an empty pair bitmap, and an old format timestamp decodes`() {
-        val pair = assertNotNull(DlmmDecoder.pair(pool(pairC)))
+        val pair = assertNotNull(DlmmDecoder.pair(pool(pairC), owner))
         assertEquals(DlmmStaticParameters(15000, 10, 120, 5000, 500000, 250000, -175819, 175819, 1000, 0), pair.staticParameters)
         assertEquals(45164, pair.activeId)
         assertEquals(2, pair.binStep)
@@ -204,7 +205,7 @@ class MeteoraDlmmAdapterTest {
 
     @Test
     fun `F-11 AC 1 LbPair of a fee mode 1 pair decodes`() {
-        val pair = assertNotNull(DlmmDecoder.pair(pool(pairD)))
+        val pair = assertNotNull(DlmmDecoder.pair(pool(pairD), owner))
         assertEquals(-957, pair.activeId)
         assertEquals(30, pair.binStep)
         assertEquals(0, pair.status)
@@ -218,7 +219,7 @@ class MeteoraDlmmAdapterTest {
     @Test
     fun `F-11 AC 1 the pair kind comes from bytes 35 and 36 and the reward mints`() {
         // A real mainnet pair with byte 35 = 0 and reward 0 mint set: a liquidity mining pair (architecture.md 6.5).
-        val reward = assertNotNull(DlmmDecoder.pair(account("reward-pair")))
+        val reward = assertNotNull(DlmmDecoder.pair(account("reward-pair"), owner))
         assertEquals(0, reward.functionType)
         assertEquals(0, reward.collectFeeMode)
         assertEquals(key("LFG1ezantSY2LPX8jRz2qa31pPEhpwN9msFDzZw4T9Q"), reward.rewardMints[0])
@@ -226,7 +227,7 @@ class MeteoraDlmmAdapterTest {
         assertEquals(DlmmPairKind.LIQUIDITY_MINING, reward.kind)
         // The three saved pairs have byte 35 = 0 and no reward mint: limit order pairs.
         for (case in cases) {
-            assertEquals(DlmmPairKind.LIMIT_ORDER, assertNotNull(DlmmDecoder.pair(pool(case))).kind, case.prefix)
+            assertEquals(DlmmPairKind.LIMIT_ORDER, assertNotNull(DlmmDecoder.pair(pool(case), owner)).kind, case.prefix)
         }
         // Byte 35 decides on its own too.
         assertEquals(DlmmPairKind.LIQUIDITY_MINING, changedPair(pairA) { it[DlmmLayout.PAIR_FUNCTION_TYPE] = 1 }.kind)
@@ -240,12 +241,12 @@ class MeteoraDlmmAdapterTest {
     ): DlmmPair {
         val data = pool(case).data.copyOf()
         change(data)
-        return assertNotNull(DlmmDecoder.pair(SolanaAccount(owner, data)))
+        return assertNotNull(DlmmDecoder.pair(SolanaAccount(owner, data), owner))
     }
 
     @Test
     fun `F-11 AC 1 BinArrayBitmapExtension of a real pair decodes to the expected bits`() {
-        val extension = assertNotNull(DlmmDecoder.bitmapExtension(extension(pairC)))
+        val extension = assertNotNull(DlmmDecoder.bitmapExtension(extension(pairC), owner))
         assertEquals(key(pairC.pair), extension.lbPair)
         val expected =
             BigInteger.ONE
@@ -258,13 +259,13 @@ class MeteoraDlmmAdapterTest {
         assertTrue(extension.negative.all { it == BigInteger.ZERO })
         assertEquals(12, extension.positive.size)
         assertEquals(12, extension.negative.size)
-        val ofA = assertNotNull(DlmmDecoder.bitmapExtension(extension(pairA)))
+        val ofA = assertNotNull(DlmmDecoder.bitmapExtension(extension(pairA), owner))
         assertEquals(key(pairA.pair), ofA.lbPair)
     }
 
     @Test
     fun `F-11 AC 1 BinArray of a real pair decodes amounts and prices`() {
-        val array = assertNotNull(DlmmDecoder.binArray(account(arrayFile(pairA, -35))))
+        val array = assertNotNull(DlmmDecoder.binArray(account(arrayFile(pairA, -35)), owner))
         assertEquals(-35L, array.index)
         assertEquals(-2450L, array.startBinId)
         assertEquals(key(pairA.pair), array.lbPair)
@@ -285,7 +286,7 @@ class MeteoraDlmmAdapterTest {
     fun `F-11 AC 1 every bin array fixture decodes with its pair and index`() {
         for (case in cases) {
             for ((index, address) in case.arrays) {
-                val array = assertNotNull(DlmmDecoder.binArray(account(arrayFile(case, index))), arrayFile(case, index))
+                val array = assertNotNull(DlmmDecoder.binArray(account(arrayFile(case, index)), owner), arrayFile(case, index))
                 assertEquals(index, array.index)
                 assertEquals(key(case.pair), array.lbPair)
                 assertEquals(address, fixtureAddress(arrayFile(case, index)))
@@ -299,10 +300,10 @@ class MeteoraDlmmAdapterTest {
     fun `bin array and extension addresses of real pairs equal the addresses on chain`() {
         for (case in cases) {
             val pair = key(case.pair)
-            assertEquals(case.extension, DlmmBinArrays.bitmapExtensionAddress(pair).toString())
+            assertEquals(case.extension, DlmmBinArrays.bitmapExtensionAddress(pair, owner).toString())
             assertEquals(case.extension, fixtureAddress("${case.prefix}-extension"))
             for ((index, address) in case.arrays) {
-                assertEquals(address, DlmmBinArrays.binArrayAddress(pair, index).toString(), "index $index")
+                assertEquals(address, DlmmBinArrays.binArrayAddress(pair, index, owner).toString(), "index $index")
             }
         }
     }
@@ -398,11 +399,11 @@ class MeteoraDlmmAdapterTest {
 
     @Test
     fun `liveAccounts names fewer arrays when the constructor value is smaller`() {
-        val one = MeteoraDlmmAdapter(1)
+        val one = MeteoraDlmmAdapter(Network.MAINNET, 1)
         // Order: active, one up, one down.
         val expected = pairA.expected().take(3) + listOf(pairA.arrays[0].second, pairA.arrays[1].second, pairA.arrays[4].second)
         assertEquals(expected, live(pairA, lastWithExtension(pairA), one))
-        assertEquals(pairA.expected().take(4), live(pairA, emptyMap(), MeteoraDlmmAdapter(0)))
+        assertEquals(pairA.expected().take(4), live(pairA, emptyMap(), MeteoraDlmmAdapter(Network.MAINNET, 0)))
         assertEquals(3, MeteoraDlmmAdapter.DEFAULT_NEXT_BIN_ARRAYS)
     }
 
@@ -457,23 +458,23 @@ class MeteoraDlmmAdapterTest {
         val array = account(arrayFile(pairA, -35))
         val other = key(usdc)
         assertNull(adapter.decodePool(key(pairA.pair), SolanaAccount(other, pair.data)))
-        assertNull(DlmmDecoder.pair(SolanaAccount(other, pair.data)))
-        assertNull(DlmmDecoder.bitmapExtension(SolanaAccount(other, extension(pairA).data)))
-        assertNull(DlmmDecoder.binArray(SolanaAccount(other, array.data)))
+        assertNull(DlmmDecoder.pair(SolanaAccount(other, pair.data), owner))
+        assertNull(DlmmDecoder.bitmapExtension(SolanaAccount(other, extension(pairA).data), owner))
+        assertNull(DlmmDecoder.binArray(SolanaAccount(other, array.data), owner))
         for (size in listOf(0, 7, 8, 100, 903)) {
             assertNull(adapter.decodePool(key(pairA.pair), SolanaAccount(owner, pair.data.copyOf(size))), "pair size $size")
         }
         assertNull(adapter.decodePool(key(pairA.pair), SolanaAccount(owner, pair.data.copyOf(905))))
-        assertNull(DlmmDecoder.bitmapExtension(SolanaAccount(owner, extension(pairA).data.copyOf(1575))))
-        assertNull(DlmmDecoder.binArray(SolanaAccount(owner, array.data.copyOf(10135))))
-        assertNull(DlmmDecoder.binArray(SolanaAccount(owner, array.data.copyOf(0))))
+        assertNull(DlmmDecoder.bitmapExtension(SolanaAccount(owner, extension(pairA).data.copyOf(1575)), owner))
+        assertNull(DlmmDecoder.binArray(SolanaAccount(owner, array.data.copyOf(10135)), owner))
+        assertNull(DlmmDecoder.binArray(SolanaAccount(owner, array.data.copyOf(0)), owner))
         // The right size with the type tag of another account type.
-        assertNull(DlmmDecoder.pair(SolanaAccount(owner, ByteArray(904))))
-        assertNull(DlmmDecoder.binArray(SolanaAccount(owner, ByteArray(10136))))
-        assertNull(DlmmDecoder.bitmapExtension(SolanaAccount(owner, ByteArray(1576))))
-        assertNull(DlmmDecoder.pair(extension(pairA)))
-        assertNull(DlmmDecoder.binArray(pair))
-        assertNull(DlmmDecoder.bitmapExtension(array))
+        assertNull(DlmmDecoder.pair(SolanaAccount(owner, ByteArray(904)), owner))
+        assertNull(DlmmDecoder.binArray(SolanaAccount(owner, ByteArray(10136)), owner))
+        assertNull(DlmmDecoder.bitmapExtension(SolanaAccount(owner, ByteArray(1576)), owner))
+        assertNull(DlmmDecoder.pair(extension(pairA), owner))
+        assertNull(DlmmDecoder.binArray(pair, owner))
+        assertNull(DlmmDecoder.bitmapExtension(array, owner))
         // A broken tag byte.
         val broken = pair.data.copyOf().also { it[3] = (it[3] + 1).toByte() }
         assertNull(adapter.decodePool(key(pairA.pair), SolanaAccount(owner, broken)))

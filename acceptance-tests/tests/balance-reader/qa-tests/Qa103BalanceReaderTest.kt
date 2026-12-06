@@ -42,6 +42,7 @@ import kotlin.math.floor
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import dexagg.solana.dex.keys.Network
 
 /**
  * QA acceptance tests of SOLANADEXA-103: the sweep reads each vault once, in full calls (architecture.md 7.5, 7.6).
@@ -54,7 +55,7 @@ import kotlin.test.assertTrue
 class Qa103BalanceReaderTest {
     private val now = Instant.parse("2026-11-17T10:00:00Z")
     private val clock = MovedClock(now)
-    private val adapters: List<DexAdapter> = listOf(RaydiumAmmAdapter, RaydiumCpmmAdapter, RaydiumClmmAdapter())
+    private val adapters: List<DexAdapter> = listOf(RaydiumAmmAdapter(Network.MAINNET), RaydiumCpmmAdapter(Network.MAINNET), RaydiumClmmAdapter(Network.MAINNET))
 
     private lateinit var server: FakeRpcServer
     private lateinit var client: SolanaRpcClient
@@ -122,6 +123,7 @@ class Qa103BalanceReaderTest {
             sweepTime,
             Duration.ofSeconds(60),
             sweepTick,
+            network = Network.MAINNET,
         ).also { reader = it }
     }
 
@@ -176,7 +178,7 @@ class Qa103BalanceReaderTest {
         pcVault.toBytes().copyInto(data, 368)
         coinMint.toBytes().copyInto(data, 400)
         pcMint.toBytes().copyInto(data, 432)
-        return FakeAccount(address.toBase58(), RaydiumAmmAdapter.programId.toBase58(), 1, false, data)
+        return FakeAccount(address.toBase58(), RaydiumAmmAdapter(Network.MAINNET).programId.toBase58(), 1, false, data)
     }
 
     private fun cpmmAccount(
@@ -193,7 +195,7 @@ class Qa103BalanceReaderTest {
         vault1.toBytes().copyInto(data, 104)
         mint0.toBytes().copyInto(data, 168)
         mint1.toBytes().copyInto(data, 200)
-        return FakeAccount(address.toBase58(), RaydiumCpmmAdapter.programId.toBase58(), 1, false, data)
+        return FakeAccount(address.toBase58(), RaydiumCpmmAdapter(Network.MAINNET).programId.toBase58(), 1, false, data)
     }
 
     private fun clmmAccount(
@@ -208,7 +210,7 @@ class Qa103BalanceReaderTest {
         mintB.toBytes().copyInto(data, CLMM_MINT_1)
         vaultA.toBytes().copyInto(data, CLMM_VAULT_0)
         vaultB.toBytes().copyInto(data, CLMM_VAULT_1)
-        return FakeAccount(address.toBase58(), RaydiumClmmAdapter().programId.toBase58(), 1, false, data)
+        return FakeAccount(address.toBase58(), RaydiumClmmAdapter(Network.MAINNET).programId.toBase58(), 1, false, data)
     }
 
     private fun fixture(name: String): ByteArray {
@@ -258,7 +260,7 @@ class Qa103BalanceReaderTest {
         accounts[address] = account
         putVault(vaultA, mintA, AMM_AUTHORITY, amountA)
         putVault(vaultB, mintB, AMM_AUTHORITY, amountB)
-        registry.add(PoolKeys(address, RaydiumAmmAdapter.dexName, mintA, mintB, vaultA, vaultB))
+        registry.add(PoolKeys(address, RaydiumAmmAdapter(Network.MAINNET).dexName, mintA, mintB, vaultA, vaultB))
         saver.noteNewPools(listOf(address))
         return TestPool(address, mintA, mintB, vaultA, vaultB)
     }
@@ -277,7 +279,7 @@ class Qa103BalanceReaderTest {
         accounts[address] = account
         putVault(vaultA, mintA, CPMM_AUTHORITY, amountA)
         putVault(vaultB, mintB, CPMM_AUTHORITY, amountB)
-        registry.add(PoolKeys(address, RaydiumCpmmAdapter.dexName, mintA, mintB, vaultA, vaultB))
+        registry.add(PoolKeys(address, RaydiumCpmmAdapter(Network.MAINNET).dexName, mintA, mintB, vaultA, vaultB))
         saver.noteNewPools(listOf(address))
         return TestPool(address, mintA, mintB, vaultA, vaultB)
     }
@@ -297,7 +299,7 @@ class Qa103BalanceReaderTest {
         // A CLMM pool owns its vaults, so they come from getMultipleAccounts (architecture.md 7.5).
         putVault(vaultA, mintA, address, amountA)
         putVault(vaultB, mintB, address, amountB)
-        registry.add(PoolKeys(address, RaydiumClmmAdapter().dexName, mintA, mintB, vaultA, vaultB))
+        registry.add(PoolKeys(address, RaydiumClmmAdapter(Network.MAINNET).dexName, mintA, mintB, vaultA, vaultB))
         saver.noteNewPools(listOf(address))
         return TestPool(address, mintA, mintB, vaultA, vaultB)
     }

@@ -36,8 +36,8 @@ data class MeteoraDlmmStatic(
  * Every function gives `null` or a failure for broken data; none of them throws for bad chain data.
  */
 class MeteoraDlmmAdapter(
+    private val network: Network,
     private val nextBinArrays: Int = DEFAULT_NEXT_BIN_ARRAYS,
-    private val network: Network = Network.MAINNET,
 ) : DexAdapter {
     init {
         require(nextBinArrays >= 0) { "The number of next bin arrays cannot be negative: $nextBinArrays." }
