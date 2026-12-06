@@ -33,6 +33,7 @@ const TOKEN_NEEDED = 140_000_000n;
 /** The message of the system program when the payer has too few lamports. */
 const CUSTOM_ERROR_0X1 = 'Transaction simulation failed: Error processing Instruction 0: custom program error: 0x1';
 const OTHER_PROGRAM = 'DRaya7Kj3aMWQSy19kSjvmuwq9docCHofyP9kanQGaav';
+const TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
 
 const folders: string[] = [];
 
@@ -532,6 +533,28 @@ describe('the too-little-SOL stop of a failed step (SOLANADEXA-17 AC 9, 13.7.6)'
       method: 'createMint',
       at: 3,
       error: preflightRefusal(CUSTOM_ERROR_0X1, [`Program ${OTHER_PROGRAM} failed: custom program error: 0x1`]),
+    };
+
+    const run = await runTool(folderEnv(folder), [], chain);
+
+    expect(run.code).toBe(1);
+    expect(run.err).toContain('The step "making the tokens of set 1" failed on devnet');
+    expect(run.err).not.toContain('What is missing needs');
+    expect(run.err).not.toContain('https://faucet.solana.com');
+  });
+
+  it('gives the "chain call failed" message for SPL Token saying insufficient funds', async () => {
+    const { folder, chain, address } = await folderWithFundedKey();
+    chain.balances.set(address, THRESHOLD);
+    chain.failCall = {
+      method: 'createMint',
+      at: 3,
+      // Too few tokens, not too little SOL: SPL Token's own 0x1 (InsufficientFunds).
+      error: preflightRefusal(CUSTOM_ERROR_0X1, [
+        `Program ${TOKEN_PROGRAM} invoke [1]`,
+        'Program log: Error: insufficient funds',
+        `Program ${TOKEN_PROGRAM} failed: custom program error: 0x1`,
+      ]),
     };
 
     const run = await runTool(folderEnv(folder), [], chain);

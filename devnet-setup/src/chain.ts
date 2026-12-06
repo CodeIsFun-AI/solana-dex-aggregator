@@ -509,11 +509,13 @@ const SYSTEM_PROGRAM_ID = SystemProgram.programId.toBase58();
  * True when a refused transaction means the payer has too little SOL
  * (architecture.md 13.7.6).
  *
- * The error message or one of its logs may say so. The text may be the system
- * program's own words ("insufficient lamports", "no record of a prior credit",
- * "negative lamports"), or the system program's `custom program error: 0x1`
- * in the logs. The same `0x1` code from another program means something else,
- * so it counts only when the system program is named in the same log line.
+ * The error message or one of its logs may say so. In the message the text may
+ * be the system program's own words ("insufficient lamports", "no record of a
+ * prior credit", "negative lamports"). In the logs only words about SOL count:
+ * the system program's "insufficient lamports" line and its `custom program
+ * error: 0x1`, which counts only when the system program is named in the same
+ * log line. Another program's "insufficient funds" (SPL Token: too few tokens)
+ * or "insufficient liquidity" (a DEX) is not too little SOL.
  *
  * @param message the error message of the refused call
  * @param logs the simulation logs of the refused transaction, when the provider
@@ -523,12 +525,23 @@ export function isInsufficientSolError(message: string, logs: readonly string[] 
   if (isInsufficientText(message)) {
     return true;
   }
-  return logs.some((line) => isInsufficientText(line) || isSystemProgramOutOfLamports(line));
+  return logs.some((line) => isInsufficientSolText(line) || isSystemProgramOutOfLamports(line));
 }
 
 /** True when an error text means the key has too little SOL for the transaction. */
 function isInsufficientText(text: string): boolean {
   return /insufficient|no record of a prior credit|negative lamports/i.test(text);
+}
+
+/**
+ * True when a log line says the key has too little SOL.
+ *
+ * A plain "insufficient" is not enough here: SPL Token says "insufficient
+ * funds" for too few tokens, and a DEX says "insufficient liquidity". Only
+ * words about SOL count.
+ */
+function isInsufficientSolText(line: string): boolean {
+  return /insufficient lamports|no record of a prior credit|negative lamports/i.test(line);
 }
 
 /** True when a log line is the system program's failure with too few lamports. */

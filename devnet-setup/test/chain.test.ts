@@ -9,6 +9,7 @@ const RPC = 'https://api.devnet.solana.com';
 const WALLET = 'So11111111111111111111111111111111111111112';
 const SYSTEM_PROGRAM = '11111111111111111111111111111111';
 const OTHER_PROGRAM = 'DRaya7Kj3aMWQSy19kSjvmuwq9docCHofyP9kanQGaav';
+const TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
 
 interface FetchCall {
   url: string;
@@ -242,7 +243,8 @@ describe('chain access over HTTP (13.7.3)', () => {
     expect(await chain.getMint(WALLET)).toEqual({ decimals: 6, supply: 1_000_000_000_000_000n });
   });
 
-  it('reads the symbol of a Metaplex metadata account by the 6.2 rule', async () => {    const name = Buffer.from('DEXAGG Test Token 1');
+  it('reads the symbol of a Metaplex metadata account by the 6.2 rule', async () => {
+    const name = Buffer.from('DEXAGG Test Token 1');
     const symbol = Buffer.from('TST1\u0000 ');
     const data = Buffer.concat([
       Buffer.from([4]),
@@ -316,6 +318,28 @@ describe('finding too little SOL (13.7.6)', () => {
     expect(isInsufficientSolError(message, logs)).toBe(false);
   });
 
+  it('does not count SPL Token saying insufficient funds as too little SOL', () => {
+    const message = 'Transaction simulation failed: Error processing Instruction 0: custom program error: 0x1';
+    const logs = [
+      `Program ${TOKEN_PROGRAM} invoke [1]`,
+      'Program log: Error: insufficient funds',
+      `Program ${TOKEN_PROGRAM} failed: custom program error: 0x1`,
+    ];
+
+    expect(isInsufficientSolError(message, logs)).toBe(false);
+  });
+
+  it('does not count a DEX saying insufficient liquidity as too little SOL', () => {
+    const message = 'Transaction simulation failed: Error processing Instruction 0: custom program error: 0x1';
+    const logs = [
+      `Program ${OTHER_PROGRAM} invoke [1]`,
+      'Program log: Error: insufficient liquidity',
+      `Program ${OTHER_PROGRAM} failed: custom program error: 0x1`,
+    ];
+
+    expect(isInsufficientSolError(message, logs)).toBe(false);
+  });
+
   it('does not count a bare 0x1 with no logs, because it names no program', () => {
     expect(isInsufficientSolError('custom program error: 0x1')).toBe(false);
   });
@@ -378,6 +402,42 @@ describe('finding too little SOL (13.7.6)', () => {
               message: 'Transaction simulation failed: Error processing Instruction 0: custom program error: 0x1',
               data: {
                 logs: [`Program ${OTHER_PROGRAM} failed: custom program error: 0x1`],
+              },
+            },
+          });
+        default:
+          return jsonResponse({ result: null });
+      }
+    };
+    const { chain } = chainWith(answer, { key });
+
+    const error = await chain.createMint(6, key.address).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ChainError);
+    expect((error as ChainError).insufficientSol).toBe(false);
+  });
+
+  it('leaves insufficientSol false for SPL Token saying insufficient funds', async () => {
+    const key = makeKey();
+    const answer = (call: FetchCall): Response => {
+      switch (methodOf(call)) {
+        case 'getMinimumBalanceForRentExemption':
+          return jsonResponse({ result: 1_000_000 });
+        case 'getLatestBlockhash':
+          return jsonResponse({
+            result: { value: { blockhash: '11111111111111111111111111111111', lastValidBlockHeight: 1_000 } },
+          });
+        case 'sendTransaction':
+          return jsonResponse({
+            error: {
+              code: -32002,
+              message: 'Transaction simulation failed: Error processing Instruction 0: custom program error: 0x1',
+              data: {
+                logs: [
+                  `Program ${TOKEN_PROGRAM} invoke [1]`,
+                  'Program log: Error: insufficient funds',
+                  `Program ${TOKEN_PROGRAM} failed: custom program error: 0x1`,
+                ],
               },
             },
           });
