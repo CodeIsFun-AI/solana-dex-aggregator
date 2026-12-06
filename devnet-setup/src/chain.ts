@@ -95,7 +95,12 @@ export interface RpcChainDeps {
 
 interface RpcAnswer {
   readonly result?: unknown;
-  readonly error?: { readonly code?: unknown; readonly message?: unknown };
+  readonly error?: {
+    readonly code?: unknown;
+    readonly message?: unknown;
+    /** Some providers put the simulation logs of a refused transaction here. */
+    readonly data?: { readonly logs?: unknown };
+  };
 }
 
 interface AccountInfo {
@@ -442,7 +447,7 @@ export class RpcChain implements Chain {
       }
       if (answer.error !== undefined) {
         const text = `${method} answered with error ${String(answer.error.code)}: ${String(answer.error.message)}.`;
-        throw new ChainError(text, method, isInsufficientText(text));
+        throw new ChainError(text, method, isInsufficientSolError(text, logsOf(answer.error)));
       }
       if (!('result' in answer)) {
         throw new ChainError(`${method} answered without a result.`, method);
@@ -497,9 +502,47 @@ function readU32(bytes: Buffer, offset: number): number | null {
   return bytes.readUInt32LE(offset);
 }
 
+/** The system program, whose `custom program error: 0x1` is too little SOL. */
+const SYSTEM_PROGRAM_ID = SystemProgram.programId.toBase58();
+
+/**
+ * True when a refused transaction means the payer has too little SOL
+ * (architecture.md 13.7.6).
+ *
+ * The error message or one of its logs may say so. The text may be the system
+ * program's own words ("insufficient lamports", "no record of a prior credit",
+ * "negative lamports"), or the system program's `custom program error: 0x1`
+ * in the logs. The same `0x1` code from another program means something else,
+ * so it counts only when the system program is named in the same log line.
+ *
+ * @param message the error message of the refused call
+ * @param logs the simulation logs of the refused transaction, when the provider
+ *   gives them (`error.data.logs`)
+ */
+export function isInsufficientSolError(message: string, logs: readonly string[] = []): boolean {
+  if (isInsufficientText(message)) {
+    return true;
+  }
+  return logs.some((line) => isInsufficientText(line) || isSystemProgramOutOfLamports(line));
+}
+
 /** True when an error text means the key has too little SOL for the transaction. */
 function isInsufficientText(text: string): boolean {
   return /insufficient|no record of a prior credit|negative lamports/i.test(text);
+}
+
+/** True when a log line is the system program's failure with too few lamports. */
+function isSystemProgramOutOfLamports(line: string): boolean {
+  return line.includes(SYSTEM_PROGRAM_ID) && /failed: custom program error: 0x1\b/i.test(line);
+}
+
+/** The logs of a JSON-RPC error, when the provider puts a list of strings there. */
+function logsOf(error: { readonly data?: { readonly logs?: unknown } }): string[] {
+  const logs = error.data?.logs;
+  if (!Array.isArray(logs)) {
+    return [];
+  }
+  return logs.filter((line): line is string => typeof line === 'string');
 }
 
 function messageOf(error: unknown): string {

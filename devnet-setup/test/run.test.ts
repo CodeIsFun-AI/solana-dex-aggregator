@@ -5,14 +5,16 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { encodeBase58 } from '../src/base58.js';
 import { ChainError } from '../src/errors.js';
-import { TEST_TOKEN_DECIMALS, TEST_TOKEN_SUPPLY } from '../src/plan.js';
+import { TEST_TOKEN_DECIMALS, TEST_TOKEN_SUPPLY, formatSol } from '../src/plan.js';
 import { readResultFile, writeResultFile } from '../src/result-file.js';
 import {
   ADDRESS,
   FakeChain,
   FIXED_NOW,
+  SYSTEM_PROGRAM,
   completeSet,
   folderEnv,
+  preflightRefusal,
   putSetOnChain,
   removeFolder,
   resultFileOf,
@@ -26,6 +28,11 @@ const NEEDED = 1_720_000_000n;
 const THRESHOLD = NEEDED + 10_000_000n;
 /** The cost of the five pools, which this task does not make yet. */
 const POOLS_NEEDED = 880_000_000n;
+/** The cost of a token after its mint: the metadata and the supply. */
+const TOKEN_NEEDED = 140_000_000n;
+/** The message of the system program when the payer has too few lamports. */
+const CUSTOM_ERROR_0X1 = 'Transaction simulation failed: Error processing Instruction 0: custom program error: 0x1';
+const OTHER_PROGRAM = 'DRaya7Kj3aMWQSy19kSjvmuwq9docCHofyP9kanQGaav';
 
 const folders: string[] = [];
 
@@ -386,6 +393,178 @@ describe('the token step (SOLANADEXA-17 AC 6, AC 7, AC 9, AC 11)', () => {
     expect(first?.mint).toBe(ADDRESS.token1);
     expect(first?.metadataAccount).not.toBeNull();
     expect(chain.mints.get(ADDRESS.token1)?.supply).toBe(TEST_TOKEN_SUPPLY);
+  });
+});
+
+/** SOLANADEXA-17 AC 9 through a transaction that failed for too little SOL. */
+describe('the too-little-SOL stop of a failed step (SOLANADEXA-17 AC 9, 13.7.6)', () => {
+  /** What is still missing after the first two tokens are made: four tokens and five pools. */
+  const NEEDED_AFTER_TWO_TOKENS = 4n * TOKEN_NEEDED + POOLS_NEEDED;
+
+  /** The system program's logs of a refusal for too few lamports. */
+  function insufficientLogs(): string[] {
+    return [
+      `Program ${SYSTEM_PROGRAM} invoke [1]`,
+      'Program log: Transfer: insufficient lamports 100, need 200000',
+      `Program ${SYSTEM_PROGRAM} failed: custom program error: 0x1`,
+    ];
+  }
+
+  it('stops with the too-little-SOL message when the logs say insufficient lamports', async () => {
+    const { folder, chain, address } = await folderWithFundedKey();
+    chain.balances.set(address, THRESHOLD);
+    chain.failCall = {
+      method: 'createMint',
+      at: 3,
+      error: preflightRefusal(CUSTOM_ERROR_0X1, insufficientLogs()),
+    };
+
+    const run = await runTool(folderEnv(folder), [], chain);
+
+    expect(run.code).toBe(1);
+    expect(run.err).toContain(`The setup key ${address} has ${formatSol(THRESHOLD)} SOL`);
+    expect(run.err).toContain(`What is missing needs ${formatSol(NEEDED_AFTER_TWO_TOKENS)} SOL`);
+    expect(run.err).toContain('https://faucet.solana.com');
+    expect(run.err).toContain('kept');
+    expect(run.err).not.toContain('The step "making the tokens');
+
+    // What was made before the failure is saved, and nothing after it is made.
+    const result = readResultFile(path.join(folder, 'sets.json'));
+    expect(result.sets[0]?.tokens.map((token) => token.symbol)).toEqual(['TST1', 'TST2']);
+    expect(chain.calls.filter((call) => call.startsWith('createMint '))).toHaveLength(2);
+    // The stop read the balance again, after the run's first balance check.
+    expect(chain.calls.filter((call) => call.startsWith('getBalance '))).toHaveLength(2);
+  });
+
+  it('stops with the same message when the text is only in the error message', async () => {
+    const { folder, chain, address } = await folderWithFundedKey();
+    chain.balances.set(address, THRESHOLD);
+    chain.failCall = {
+      method: 'createMint',
+      at: 3,
+      error: preflightRefusal(`${CUSTOM_ERROR_0X1}: insufficient lamports 100, need 200000`),
+    };
+
+    const run = await runTool(folderEnv(folder), [], chain);
+
+    expect(run.code).toBe(1);
+    expect(run.err).toContain(`The setup key ${address} has ${formatSol(THRESHOLD)} SOL`);
+    expect(run.err).toContain(`What is missing needs ${formatSol(NEEDED_AFTER_TWO_TOKENS)} SOL`);
+    expect(run.err).not.toContain('The step "making the tokens');
+    const result = readResultFile(path.join(folder, 'sets.json'));
+    expect(result.sets[0]?.tokens.map((token) => token.symbol)).toEqual(['TST1', 'TST2']);
+  });
+
+  it('shows the balance read at the stop, after the SOL the run already spent', async () => {
+    const { folder, chain, address } = await folderWithFundedKey();
+    chain.balances.set(address, THRESHOLD);
+    const afterSpend = 900_000_000n;
+    let mints = 0;
+    chain.afterLockCheck = (method) => {
+      if (method === 'createMint') {
+        mints += 1;
+        if (mints === 3) {
+          chain.balances.set(address, afterSpend);
+        }
+      }
+    };
+    chain.failCall = {
+      method: 'createMint',
+      at: 3,
+      error: preflightRefusal(CUSTOM_ERROR_0X1, insufficientLogs()),
+    };
+
+    const run = await runTool(folderEnv(folder), [], chain);
+
+    expect(run.code).toBe(1);
+    // The balance is the one after the two tokens already made, not the one from before the run.
+    expect(run.err).toContain(`has ${formatSol(afterSpend)} SOL`);
+    expect(run.err).not.toContain(`${formatSol(THRESHOLD)} SOL`);
+  });
+
+  it('gives the cost of what is still missing, not the cost of the whole set', async () => {
+    const { folder, chain, address } = await folderWithFundedKey();
+    chain.balances.set(address, THRESHOLD);
+    chain.failCall = {
+      method: 'createMint',
+      at: 3,
+      error: preflightRefusal(CUSTOM_ERROR_0X1, insufficientLogs()),
+    };
+
+    const run = await runTool(folderEnv(folder), [], chain);
+
+    expect(run.err).toContain(`What is missing needs ${formatSol(NEEDED_AFTER_TWO_TOKENS)} SOL`);
+    expect(run.err).not.toContain(`needs ${formatSol(NEEDED)} SOL`);
+    expect(NEEDED_AFTER_TWO_TOKENS).not.toBe(NEEDED);
+  });
+
+  it('keeps what it made, and a later run makes only the rest (AC 9)', async () => {
+    const { folder, chain, address } = await folderWithFundedKey();
+    chain.balances.set(address, THRESHOLD);
+    chain.failCall = {
+      method: 'createMint',
+      at: 3,
+      error: preflightRefusal(CUSTOM_ERROR_0X1, insufficientLogs()),
+    };
+
+    const stopped = await runTool(folderEnv(folder), [], chain);
+    expect(stopped.code).toBe(1);
+    const saved = readResultFile(path.join(folder, 'sets.json')).sets[0]?.tokens ?? [];
+    expect(saved.map((token) => token.symbol)).toEqual(['TST1', 'TST2']);
+    const savedMints = saved.map((token) => token.mint);
+
+    chain.failCall = null;
+    const callsBefore = chain.calls.length;
+    const wentOn = await runTool(folderEnv(folder), [], chain);
+
+    expect(wentOn.code).toBe(0);
+    // Only the four missing tokens are made; the two saved ones are not touched.
+    expect(chain.calls.slice(callsBefore).filter((call) => call.startsWith('createMint '))).toHaveLength(4);
+    const tokens = readResultFile(path.join(folder, 'sets.json')).sets[0]?.tokens ?? [];
+    expect(tokens).toHaveLength(6);
+    expect(tokens.slice(0, 2).map((token) => token.mint)).toEqual(savedMints);
+  });
+
+  it('gives the "chain call failed" message for 0x1 from a program that is not the system program', async () => {
+    const { folder, chain, address } = await folderWithFundedKey();
+    chain.balances.set(address, THRESHOLD);
+    chain.failCall = {
+      method: 'createMint',
+      at: 3,
+      error: preflightRefusal(CUSTOM_ERROR_0X1, [`Program ${OTHER_PROGRAM} failed: custom program error: 0x1`]),
+    };
+
+    const run = await runTool(folderEnv(folder), [], chain);
+
+    expect(run.code).toBe(1);
+    expect(run.err).toContain('The step "making the tokens of set 1" failed on devnet');
+    expect(run.err).not.toContain('What is missing needs');
+    expect(run.err).not.toContain('https://faucet.solana.com');
+  });
+
+  it('still stops for too little SOL when the second balance read fails', async () => {
+    const { folder, chain, address } = await folderWithFundedKey();
+    chain.balances.set(address, THRESHOLD);
+    chain.failBalanceAt = {
+      at: 2,
+      error: new ChainError('getBalance failed after 5 tries: HTTP 429.', 'getBalance'),
+    };
+    chain.failCall = {
+      method: 'createMint',
+      at: 3,
+      error: preflightRefusal(CUSTOM_ERROR_0X1, insufficientLogs()),
+    };
+
+    const run = await runTool(folderEnv(folder), [], chain);
+
+    expect(run.code).toBe(1);
+    // The last balance the run knows is shown, with a note that it may be older.
+    expect(run.err).toContain(`has ${formatSol(THRESHOLD)} SOL`);
+    expect(run.err).toContain('may be older');
+    expect(run.err).toContain(`What is missing needs ${formatSol(NEEDED_AFTER_TWO_TOKENS)} SOL`);
+    expect(run.err).toContain('kept');
+    const result = readResultFile(path.join(folder, 'sets.json'));
+    expect(result.sets[0]?.tokens.map((token) => token.symbol)).toEqual(['TST1', 'TST2']);
   });
 });
 

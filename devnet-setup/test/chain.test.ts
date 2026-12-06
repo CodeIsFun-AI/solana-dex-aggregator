@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import { ChainError } from '../src/errors.js';
-import { RETRY_DELAYS_MS, RpcChain } from '../src/chain.js';
+import { RETRY_DELAYS_MS, RpcChain, isInsufficientSolError } from '../src/chain.js';
 import { makeKey, type SetupKey } from '../src/key.js';
 import { LockLostError } from '../src/lock.js';
 
 const RPC = 'https://api.devnet.solana.com';
 const WALLET = 'So11111111111111111111111111111111111111112';
+const SYSTEM_PROGRAM = '11111111111111111111111111111111';
+const OTHER_PROGRAM = 'DRaya7Kj3aMWQSy19kSjvmuwq9docCHofyP9kanQGaav';
 
 interface FetchCall {
   url: string;
@@ -240,8 +242,7 @@ describe('chain access over HTTP (13.7.3)', () => {
     expect(await chain.getMint(WALLET)).toEqual({ decimals: 6, supply: 1_000_000_000_000_000n });
   });
 
-  it('reads the symbol of a Metaplex metadata account by the 6.2 rule', async () => {
-    const name = Buffer.from('DEXAGG Test Token 1');
+  it('reads the symbol of a Metaplex metadata account by the 6.2 rule', async () => {    const name = Buffer.from('DEXAGG Test Token 1');
     const symbol = Buffer.from('TST1\u0000 ');
     const data = Buffer.concat([
       Buffer.from([4]),
@@ -267,5 +268,128 @@ describe('chain access over HTTP (13.7.3)', () => {
 
     const account = await chain.getMetadataAccount(WALLET);
     expect(account?.symbol).toBe('TST1');
+  });
+});
+
+describe('finding too little SOL (13.7.6)', () => {
+  it('finds the system program out of lamports in the logs of a refusal', () => {
+    const message = 'Transaction simulation failed: Error processing Instruction 0: custom program error: 0x1';
+    const logs = [
+      `Program ${SYSTEM_PROGRAM} invoke [1]`,
+      'Program log: Transfer: insufficient lamports 100, need 200000',
+      `Program ${SYSTEM_PROGRAM} failed: custom program error: 0x1`,
+    ];
+
+    expect(isInsufficientSolError(message, logs)).toBe(true);
+  });
+
+  it('finds the system program failure with 0x1 in the logs', () => {
+    const message = 'Transaction simulation failed: Error processing Instruction 0: custom program error: 0x1';
+    const logs = [
+      `Program ${SYSTEM_PROGRAM} invoke [1]`,
+      `Program ${SYSTEM_PROGRAM} failed: custom program error: 0x1`,
+    ];
+
+    expect(isInsufficientSolError(message, logs)).toBe(true);
+  });
+
+  it('finds the text only in the message (the case that already worked)', () => {
+    expect(isInsufficientSolError('insufficient lamports 100, need 200000')).toBe(true);
+    expect(isInsufficientSolError('Transaction failed: insufficient lamports.')).toBe(true);
+    expect(isInsufficientSolError('no record of a prior credit')).toBe(true);
+    expect(isInsufficientSolError('Transfer: negative lamports')).toBe(true);
+  });
+
+  it('finds the text only in the logs, when the message says nothing', () => {
+    const message = 'Transaction simulation failed: Error processing Instruction 0: custom program error: 0x1';
+
+    expect(isInsufficientSolError(message, ['Program log: insufficient lamports 1, need 2'])).toBe(true);
+  });
+
+  it('does not count 0x1 from another program as too little SOL', () => {
+    const message = 'Transaction simulation failed: Error processing Instruction 0: custom program error: 0x1';
+    const logs = [
+      `Program ${OTHER_PROGRAM} invoke [1]`,
+      `Program ${OTHER_PROGRAM} failed: custom program error: 0x1`,
+    ];
+
+    expect(isInsufficientSolError(message, logs)).toBe(false);
+  });
+
+  it('does not count a bare 0x1 with no logs, because it names no program', () => {
+    expect(isInsufficientSolError('custom program error: 0x1')).toBe(false);
+  });
+
+  it('does not count an unrelated error as too little SOL', () => {
+    expect(isInsufficientSolError('The transaction was rejected: blockhash not found')).toBe(false);
+    expect(isInsufficientSolError('getBalance answered HTTP 500', ['Program log: unknown error'])).toBe(false);
+  });
+
+  it('marks the ChainError of a refused send from the error logs', async () => {
+    const key = makeKey();
+    const answer = (call: FetchCall): Response => {
+      switch (methodOf(call)) {
+        case 'getMinimumBalanceForRentExemption':
+          return jsonResponse({ result: 1_000_000 });
+        case 'getLatestBlockhash':
+          return jsonResponse({
+            result: { value: { blockhash: '11111111111111111111111111111111', lastValidBlockHeight: 1_000 } },
+          });
+        case 'sendTransaction':
+          return jsonResponse({
+            error: {
+              code: -32002,
+              message: 'Transaction simulation failed: Error processing Instruction 0: custom program error: 0x1',
+              data: {
+                logs: [
+                  `Program ${SYSTEM_PROGRAM} invoke [1]`,
+                  'Program log: Transfer: insufficient lamports 100, need 200000',
+                  `Program ${SYSTEM_PROGRAM} failed: custom program error: 0x1`,
+                ],
+              },
+            },
+          });
+        default:
+          return jsonResponse({ result: null });
+      }
+    };
+    const { chain } = chainWith(answer, { key });
+
+    const error = await chain.createMint(6, key.address).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ChainError);
+    expect((error as ChainError).insufficientSol).toBe(true);
+  });
+
+  it('leaves insufficientSol false for a 0x1 refusal of another program', async () => {
+    const key = makeKey();
+    const answer = (call: FetchCall): Response => {
+      switch (methodOf(call)) {
+        case 'getMinimumBalanceForRentExemption':
+          return jsonResponse({ result: 1_000_000 });
+        case 'getLatestBlockhash':
+          return jsonResponse({
+            result: { value: { blockhash: '11111111111111111111111111111111', lastValidBlockHeight: 1_000 } },
+          });
+        case 'sendTransaction':
+          return jsonResponse({
+            error: {
+              code: -32002,
+              message: 'Transaction simulation failed: Error processing Instruction 0: custom program error: 0x1',
+              data: {
+                logs: [`Program ${OTHER_PROGRAM} failed: custom program error: 0x1`],
+              },
+            },
+          });
+        default:
+          return jsonResponse({ result: null });
+      }
+    };
+    const { chain } = chainWith(answer, { key });
+
+    const error = await chain.createMint(6, key.address).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ChainError);
+    expect((error as ChainError).insufficientSol).toBe(false);
   });
 });
