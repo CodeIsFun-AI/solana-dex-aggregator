@@ -1,6 +1,7 @@
 package dexagg.solana.dex.raydium.cpmm
 
 import dexagg.core.market.QuoteResult
+import dexagg.solana.dex.keys.Network
 import dexagg.solana.dex.keys.ProgramIds
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.pool.BuildContext
@@ -21,7 +22,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RaydiumCpmmAdapterTest {
-    private val adapter = RaydiumCpmmAdapter
+    private val adapter = RaydiumCpmmAdapter(Network.MAINNET)
     private val owner = adapter.programId
     private val uselessAddress = "Q2sPHPdUWFMg7M7wwrQKLrn619cAucfRsmhVJffodSp"
     private val egoAddress = "HKRn6cDo5ACgWYY4N52ScCNzziAMSgS5YaEfwsBu4nu3"

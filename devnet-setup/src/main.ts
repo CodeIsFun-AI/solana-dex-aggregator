@@ -14,7 +14,7 @@ runSetup(process.argv.slice(2), {
     process.stderr.write(text);
   },
   now: () => Date.now(),
-  makeChain: (rpcUrl, key) => new RpcChain(rpcUrl, { key }),
+  makeChain: (rpcUrl, key, lockCheck) => new RpcChain(rpcUrl, { key, lockCheck }),
 })
   .then((exitCode) => {
     process.exitCode = exitCode;

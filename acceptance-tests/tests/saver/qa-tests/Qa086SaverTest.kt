@@ -43,6 +43,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import dexagg.solana.dex.keys.Network
 
 /**
  * QA acceptance tests of SOLANADEXA-86: the saver of the saved data (architecture.md 7.10, ADR-019).
@@ -271,7 +272,7 @@ class Qa086SaverTest {
         val server = FakeRpcServer.start()
         val client = SolanaRpcClient("fake", server.url, Duration.ofSeconds(30))
         val adapters: List<DexAdapter> =
-            listOf(RaydiumAmmAdapter, RaydiumCpmmAdapter, RaydiumClmmAdapter(), OrcaWhirlpoolsAdapter(), MeteoraDlmmAdapter())
+            listOf(RaydiumAmmAdapter(Network.MAINNET), RaydiumCpmmAdapter(Network.MAINNET), RaydiumClmmAdapter(Network.MAINNET), OrcaWhirlpoolsAdapter(Network.MAINNET), MeteoraDlmmAdapter(Network.MAINNET))
         val discovery = DiscoveryService(client, adapters, registry, store, saver, clock, Duration.ofHours(6))
         try {
             for ((i, adapter) in adapters.withIndex()) {

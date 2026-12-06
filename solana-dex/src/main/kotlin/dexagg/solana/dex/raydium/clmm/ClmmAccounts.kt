@@ -1,6 +1,5 @@
 package dexagg.solana.dex.raydium.clmm
 
-import dexagg.solana.dex.keys.NetworkAddresses
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.pool.SolanaAccount
 import java.math.BigInteger
@@ -88,7 +87,7 @@ object ClmmDecoder {
     /** The pool state, or `null` if [account] is not a CLMM `PoolState` of [owner]. */
     fun pool(
         account: SolanaAccount,
-        owner: Pubkey = NetworkAddresses.MAINNET.raydiumClmm,
+        owner: Pubkey,
     ): ClmmPoolState? {
         val d = checked(account, owner, ClmmLayout.POOL_SIZE, ClmmLayout.POOL_TAG) ?: return null
         return ClmmPoolState(
@@ -116,7 +115,7 @@ object ClmmDecoder {
     /** The `AmmConfig`, or `null` if [account] is not one of [owner]. */
     fun config(
         account: SolanaAccount,
-        owner: Pubkey = NetworkAddresses.MAINNET.raydiumClmm,
+        owner: Pubkey,
     ): ClmmAmmConfig? {
         val d = checked(account, owner, ClmmLayout.CONFIG_SIZE, ClmmLayout.CONFIG_TAG) ?: return null
         return ClmmAmmConfig(
@@ -131,7 +130,7 @@ object ClmmDecoder {
     /** The tick array, or `null` if [account] is not a `TickArrayState` of [owner]. */
     fun tickArray(
         account: SolanaAccount,
-        owner: Pubkey = NetworkAddresses.MAINNET.raydiumClmm,
+        owner: Pubkey,
     ): ClmmTickArray? {
         val d = checked(account, owner, ClmmLayout.TICK_ARRAY_SIZE, ClmmLayout.TICK_ARRAY_TAG) ?: return null
         val ticks =
@@ -157,7 +156,7 @@ object ClmmDecoder {
     /** The tick array bitmap extension, or `null` if [account] is not one of [owner]. */
     fun bitmapExtension(
         account: SolanaAccount,
-        owner: Pubkey = NetworkAddresses.MAINNET.raydiumClmm,
+        owner: Pubkey,
     ): ClmmBitmapExtension? {
         val d = checked(account, owner, ClmmLayout.EXTENSION_SIZE, ClmmLayout.EXTENSION_TAG) ?: return null
 

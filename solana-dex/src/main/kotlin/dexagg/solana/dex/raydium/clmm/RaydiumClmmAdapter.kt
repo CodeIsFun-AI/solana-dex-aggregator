@@ -37,8 +37,8 @@ data class RaydiumClmmStatic(
  * Every function gives `null` or a failure for broken data; none of them throws for bad chain data.
  */
 class RaydiumClmmAdapter(
+    private val network: Network,
     private val nextTickArrays: Int = DEFAULT_NEXT_TICK_ARRAYS,
-    private val network: Network = Network.MAINNET,
 ) : DexAdapter {
     init {
         require(nextTickArrays >= 0) { "The number of next tick arrays cannot be negative: $nextTickArrays." }

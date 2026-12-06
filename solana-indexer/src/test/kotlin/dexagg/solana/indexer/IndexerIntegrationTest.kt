@@ -8,6 +8,7 @@ import dexagg.core.market.MarketSnapshot
 import dexagg.core.market.MarketStore
 import dexagg.core.market.Pool
 import dexagg.core.market.PoolId
+import dexagg.solana.dex.keys.Network
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.pool.DexAdapter
 import dexagg.solana.dex.pool.PoolKeys
@@ -1223,6 +1224,7 @@ class IndexerIntegrationTest {
                         publishInterval = Duration.ofSeconds(1),
                         readConcurrency = readConcurrency,
                     ),
+                network = Network.MAINNET,
                 discoveryRetryDelay = discoveryRetryDelay,
             )
         indexerRef = created

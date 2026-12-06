@@ -3,6 +3,7 @@ package dexagg.solana.dex.keys
 import dexagg.solana.dex.pool.DexAdapters
 import org.junit.jupiter.api.Test
 import java.io.File
+import java.nio.file.Files
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -89,30 +90,47 @@ class NetworkAddressesTest {
 
     @Test
     fun `no mainnet address is written outside the table`() {
-        val mainnetAddresses =
-            listOf(
-                "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8",
-                "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C",
-                "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK",
-                "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
-                "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo",
-                "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1",
-                "GpMZbSM2GgvTKHJirzeGfMFoaZ8UR2X7F4v8vHTvxFbL",
-            )
         val root = repositoryRoot()
-        val sources = productSources(root)
-        for (address in mainnetAddresses) {
-            val holders = sources.filter { address in it.readText() }.map { it.relativeTo(root).path }
-            assertTrue(holders.isEmpty(), "$address is written outside the table: $holders")
+        val holders = mainnetAddressHolders(root)
+        assertTrue(holders.isEmpty(), "A mainnet address is written outside the table: $holders")
+    }
+
+    @Test
+    fun `the scan reports a mainnet address in another file named NetworkAddresses_kt`() {
+        val root = Files.createTempDirectory("scan").toFile()
+        try {
+            PRODUCT_MODULES.forEach { module -> File(root, "$module/src/main").mkdirs() }
+            // The table itself: left out because of its path, not because of its file name (SOLANADEXA-119, R2-1).
+            val table = File(root, TABLE_PATH)
+            table.parentFile.mkdirs()
+            table.writeText(MAINNET_ADDRESSES.first())
+            // A copy of the table in another module with the same file name: reported.
+            val copy = File(root, "app/src/main/kotlin/dexagg/app/probe/NetworkAddresses.kt")
+            copy.parentFile.mkdirs()
+            copy.writeText(MAINNET_ADDRESSES.first())
+
+            assertEquals(listOf("app/src/main/kotlin/dexagg/app/probe/NetworkAddresses.kt"), mainnetAddressHolders(root))
+        } finally {
+            root.deleteRecursively()
         }
     }
 
-    /** Every file under `src/main` of the Kotlin product modules (architecture.md 13.2), without the table. */
+    /** Each product file that writes a mainnet address of the table, with its path from [root]; the table is left out. */
+    private fun mainnetAddressHolders(root: File): List<String> =
+        productSources(root).mapNotNull { file ->
+            val text = file.readText()
+            if (MAINNET_ADDRESSES.any { it in text }) file.relativeTo(root).invariantSeparatorsPath else null
+        }
+
+    /** Every file under `src/main` of the Kotlin product modules (architecture.md 13.2), without the table file. */
     private fun productSources(root: File): List<File> =
         PRODUCT_MODULES.flatMap { module ->
             val main = File(root, "$module/src/main")
             check(main.isDirectory) { "Missing product module folder $main" }
-            main.walkTopDown().filter { it.isFile && it.name != "NetworkAddresses.kt" }.toList()
+            main
+                .walkTopDown()
+                .filter { it.isFile && it.relativeTo(root).invariantSeparatorsPath != TABLE_PATH }
+                .toList()
         }
 
     private fun repositoryRoot(): File =
@@ -133,5 +151,19 @@ class NetworkAddressesTest {
 
     private companion object {
         val PRODUCT_MODULES = listOf("app", "core", "jupiter", "solana-rpc", "solana-dex", "solana-indexer")
+
+        /** The only product file that may hold a mainnet address, found by its path from the repository root (13.2). */
+        const val TABLE_PATH = "solana-dex/src/main/kotlin/dexagg/solana/dex/keys/NetworkAddresses.kt"
+
+        val MAINNET_ADDRESSES =
+            listOf(
+                "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8",
+                "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C",
+                "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK",
+                "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
+                "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo",
+                "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1",
+                "GpMZbSM2GgvTKHJirzeGfMFoaZ8UR2X7F4v8vHTvxFbL",
+            )
     }
 }

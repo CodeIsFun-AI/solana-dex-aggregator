@@ -68,7 +68,7 @@ the run, because the key must never go into git.
 |------------------|---------------------------------------------------------------------------|
 | `devnet-key.json` | The keypair of the tool: the 64 bytes as a JSON list of numbers. Folder mode 700, file mode 600. |
 | `sets.json`      | Every test set the tool made, with the address of each account. A run only adds. Every run checks the whole file first, before it chooses a set or calls the chain, and leaves it as it is when a record is wrong. |
-| `run.lock`       | One run at a time. A lock older than 30 minutes is taken over.            |
+| `run.lock`       | One run at a time. The run ID, the start time, and the lock time. A working run renews it every 30 seconds. A lock not renewed for 5 minutes is taken over. |
 
 The secret part of the key is never printed, logged, or sent. Only the public
 address is shown.
@@ -97,7 +97,8 @@ folder, so `DEXAGG_DEVNET_HOME` is not needed.
 |------------------------------------------|-------------------------------------------------------------------------------------------------------|
 | First run: the key is made                | The public address, that the key is only for devnet, and the next steps (faucet, then `--wallet`).    |
 | Too little devnet SOL                     | The public address, the balance, the SOL needed, the faucet address, and that what was made is kept.  |
-| Another run holds the lock                | The lock file path.                                                                                   |
+| Another run holds the lock                | The lock file path, the lock time, and that a lock is taken over when it was not renewed for 5 minutes. |
+| The run lost its lock                     | The lock file path, that another run took it over or the file is gone, that this run stopped and saved nothing more, and to run again after the other run ends. |
 | Result file not valid                     | The file path; the first wrong place (the set, the record, and the field) and the rule it breaks, or that the file is not JSON; that the run made nothing and did not change the file; to fix it or put back a good copy, because a run without the file makes a new set 1 with new addresses. |
 | A saved account is gone                   | The set number, the account, and that a new set is needed (`--new-set`).                              |
 | A chain call failed after every try       | The step that failed, and that a later run goes on from there.                                        |

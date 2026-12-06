@@ -1,6 +1,5 @@
 package dexagg.solana.dex.orca.whirlpools
 
-import dexagg.solana.dex.keys.NetworkAddresses
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.keys.findProgramAddress
 
@@ -58,7 +57,7 @@ object WhirlpoolTickArrays {
     fun tickArrayAddress(
         pool: Pubkey,
         startIndex: Long,
-        programId: Pubkey = NetworkAddresses.MAINNET.orcaWhirlpools,
+        programId: Pubkey,
     ): Pubkey =
         findProgramAddress(
             listOf(TICK_ARRAY_SEED, pool.toBytes(), startIndex.toString().toByteArray(Charsets.US_ASCII)),
@@ -68,6 +67,6 @@ object WhirlpoolTickArrays {
     /** The address of the adaptive fee oracle of [pool]. */
     fun oracleAddress(
         pool: Pubkey,
-        programId: Pubkey = NetworkAddresses.MAINNET.orcaWhirlpools,
+        programId: Pubkey,
     ): Pubkey = findProgramAddress(listOf(ORACLE_SEED, pool.toBytes()), programId).address
 }
