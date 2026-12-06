@@ -12,7 +12,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
-import { withLockCheck, type Chain } from './chain.js';
+import type { Chain } from './chain.js';
 import { ChainError, OptionError, Stop } from './errors.js';
 import { makeKey, readKeyFile, writeKeyFile, type SetupKey } from './key.js';
 import { LockHeldError, acquireLock, type Lock } from './lock.js';
@@ -48,8 +48,11 @@ export interface RunDeps {
   readonly stderr: (text: string) => void;
   /** The current time in milliseconds since the epoch. */
   readonly now: () => number;
-  /** The chain of the `--rpc` address, with the key that signs its transactions. */
-  readonly makeChain: (rpcUrl: string, key: SetupKey) => Chain;
+  /**
+   * The chain of the `--rpc` address, with the key that signs its transactions
+   * and the check of the run's lock, which the chain calls before each send.
+   */
+  readonly makeChain: (rpcUrl: string, key: SetupKey, lockCheck: () => void) => Chain;
 }
 
 /**
@@ -142,9 +145,9 @@ async function runWithLock(
   }
   let set = chosen;
 
-  // Every transaction of every step goes through this chain, which checks the
-  // lock before each send (13.7.2, 13.7.3).
-  const chain = withLockCheck(deps.makeChain(options.rpc, key), checkLock);
+  // Every transaction of every step goes through this chain, whose one send
+  // function checks the lock (13.7.2, 13.7.3).
+  const chain = deps.makeChain(options.rpc, key, checkLock);
 
   const broken = await inStep(`checking the saved accounts of set ${set.number}`, () =>
     checkSavedAccounts(set, chain),

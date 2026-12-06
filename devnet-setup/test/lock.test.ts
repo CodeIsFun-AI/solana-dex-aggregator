@@ -421,12 +421,14 @@ describe('a run and its lock (13.7.2)', () => {
     const chain = new FakeChain();
     chain.balances.set(address, 10n * LAMPORTS_PER_SOL);
     let setsAtTakeover = '';
-    const originalCreateMint = chain.createMint.bind(chain);
-    chain.createMint = async (decimals: number, authority: string) => {
-      // The first transaction starts, then another run takes the lock over.
+    chain.afterLockCheck = (method) => {
+      if (method !== 'createMint') {
+        return;
+      }
+      // The first transaction passed its lock check, then another run takes
+      // the lock over before the transaction is sent.
       setsAtTakeover = readFileSync(resultPath, 'utf8');
       writeFileSync(lockPath, foreign, { mode: 0o600 });
-      return originalCreateMint(decimals, authority);
     };
 
     const run = await runTool(folderEnv(folder), [], chain);

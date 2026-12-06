@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import { ChainError } from '../src/errors.js';
-import { RETRY_DELAYS_MS, RpcChain, withLockCheck } from '../src/chain.js';
-import { FakeChain } from './harness.js';
+import { RETRY_DELAYS_MS, RpcChain } from '../src/chain.js';
+import { makeKey, type SetupKey } from '../src/key.js';
+import { LockLostError } from '../src/lock.js';
 
 const RPC = 'https://api.devnet.solana.com';
 const WALLET = 'So11111111111111111111111111111111111111112';
@@ -19,8 +20,14 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+interface ChainDeps {
+  readonly key?: SetupKey;
+  readonly lockCheck?: () => void;
+}
+
 function chainWith(
   answer: (call: FetchCall) => Response | Promise<Response>,
+  deps: ChainDeps = {},
 ): { chain: RpcChain; calls: FetchCall[]; delays: number[] } {
   const calls: FetchCall[] = [];
   const delays: number[] = [];
@@ -34,37 +41,92 @@ function chainWith(
     sleep: async (milliseconds) => {
       delays.push(milliseconds);
     },
+    ...(deps.key === undefined ? {} : { key: deps.key }),
+    ...(deps.lockCheck === undefined ? {} : { lockCheck: deps.lockCheck }),
   });
   return { chain, calls, delays };
 }
 
+function methodOf(call: FetchCall): string {
+  return (JSON.parse(call.body) as { method: string }).method;
+}
+
+/** The answers of a token transaction: rent, blockhash, signature, status. */
+function sendAnswer(call: FetchCall): Response {
+  switch (methodOf(call)) {
+    case 'getBalance':
+      return jsonResponse({ result: { context: { slot: 1 }, value: 1_500_000_000 } });
+    case 'getMinimumBalanceForRentExemption':
+      return jsonResponse({ result: 1_000_000 });
+    case 'getLatestBlockhash':
+      return jsonResponse({
+        result: { value: { blockhash: '11111111111111111111111111111111', lastValidBlockHeight: 1_000 } },
+      });
+    case 'sendTransaction':
+      return jsonResponse({ result: '5'.repeat(88) });
+    case 'getSignatureStatuses':
+      return jsonResponse({ result: { value: [{ err: null, confirmationStatus: 'confirmed' }] } });
+    case 'getBlockHeight':
+      return jsonResponse({ result: 1 });
+    default:
+      return jsonResponse({ result: { context: { slot: 1 }, value: null } });
+  }
+}
+
 describe('the lock check on the send path (13.7.2, 13.7.3)', () => {
-  it('checks the lock before every transaction, and not before a read', async () => {
-    const inner = new FakeChain();
-    let checks = 0;
-    const chain = withLockCheck(inner, () => {
-      checks += 1;
-    });
+  it('checks the lock inside the one send function, right before each send, and not before a read', async () => {
+    const key = makeKey();
+    const events: string[] = [];
+    const { chain } = chainWith((call) => {
+      events.push(methodOf(call));
+      return sendAnswer(call);
+    }, { key, lockCheck: () => events.push('lock check') });
 
     await chain.getBalance(WALLET);
-    expect(checks).toBe(0);
+    expect(events).toEqual(['getBalance']);
 
-    await chain.createMint(6, WALLET);
-    expect(checks).toBe(1);
+    events.length = 0;
+    // Every transaction method goes through the same send function, so each of
+    // them checks the lock with no code of its own.
+    await chain.createMint(6, key.address);
     await chain.createMetadata(WALLET, 'DEXAGG Test Token 1', 'TST1', '');
-    expect(checks).toBe(2);
     await chain.mintSupply(WALLET, WALLET, 1n);
-    expect(checks).toBe(3);
+
+    expect(events.filter((event) => event === 'lock check')).toHaveLength(3);
+    // Each check is the last thing before its sendTransaction.
+    for (let index = 0; index < events.length; index += 1) {
+      if (events[index] === 'sendTransaction') {
+        expect(events[index - 1]).toBe('lock check');
+      }
+    }
   });
 
-  it('sends no transaction when the lock is lost', async () => {
-    const inner = new FakeChain();
-    const chain = withLockCheck(inner, () => {
-      throw new Error('lock lost');
+  it('sends no transaction when the lock check fails', async () => {
+    const key = makeKey();
+    const { chain, calls } = chainWith(sendAnswer, {
+      key,
+      lockCheck: () => {
+        throw new LockLostError('/tmp/dexagg-devnet/run.lock');
+      },
     });
 
-    await expect(chain.mintSupply(WALLET, WALLET, 1n)).rejects.toThrow(/lock lost/);
-    expect(inner.calls).toEqual([]);
+    await expect(chain.createMint(6, key.address)).rejects.toBeInstanceOf(LockLostError);
+
+    expect(calls.map(methodOf)).not.toContain('sendTransaction');
+  });
+
+  it('sends no transaction of a later method when the lock check fails', async () => {
+    const key = makeKey();
+    const { chain, calls } = chainWith(sendAnswer, {
+      key,
+      lockCheck: () => {
+        throw new LockLostError('/tmp/dexagg-devnet/run.lock');
+      },
+    });
+
+    await expect(chain.mintSupply(WALLET, WALLET, 1n)).rejects.toBeInstanceOf(LockLostError);
+
+    expect(calls.map(methodOf)).not.toContain('sendTransaction');
   });
 });
 
