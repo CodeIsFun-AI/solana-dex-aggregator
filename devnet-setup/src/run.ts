@@ -40,6 +40,7 @@ import {
   writeResultFile,
 } from './result-file.js';
 import { makeMissingTokens } from './tokens.js';
+import { stepStop } from './stops.js';
 
 /** What a run needs from the outside, so tests can replace it. */
 export interface RunDeps {
@@ -180,7 +181,14 @@ async function runWithLock(
     });
   } catch (error) {
     if (error instanceof ChainError) {
-      throw tokenStepStop(error, key.address, balanceLamports, resultPath, set, options);
+      throw await stepStop(`making the tokens of set ${set.number}`, error, {
+        chain,
+        address: key.address,
+        resultPath,
+        setNumber: set.number,
+        wallet: options.wallet,
+        lastBalanceLamports: balanceLamports,
+      });
     }
     throw error;
   }
@@ -193,27 +201,6 @@ async function runWithLock(
       : progressMessage(set, missingAfter, balanceLamports, neededAfter, key.address, resultPath);
   deps.stdout(`${message}\n`);
   return 0;
-}
-
-/**
- * Turns a failed token step into the right stop (13.7.6): too little SOL, or a
- * chain call that failed. What was made is already saved after each part.
- */
-function tokenStepStop(
-  error: ChainError,
-  address: string,
-  balanceLamports: bigint,
-  resultPath: string,
-  set: { readonly number: number },
-  options: Options,
-): Stop {
-  if (error.insufficientSol) {
-    const saved = readResultFile(resultPath);
-    const current = saved.sets.find((candidate) => candidate.number === set.number);
-    const needed = current === undefined ? 0n : costOf(listMissing(current, options.wallet));
-    return new Stop(notEnoughSolMessage(address, balanceLamports, needed));
-  }
-  return new Stop(stepFailedMessage(`making the tokens of set ${set.number}`, error.message));
 }
 
 /**

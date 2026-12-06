@@ -9,7 +9,7 @@ import path from 'node:path';
 import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from '@solana/spl-token';
 import { Keypair, PublicKey } from '@solana/web3.js';
 
-import type { Chain, MintInfo } from '../src/chain.js';
+import { isInsufficientSolError, type Chain, type MintInfo } from '../src/chain.js';
 import { ChainError } from '../src/errors.js';
 import { TEST_TOKEN_DECIMALS, TEST_TOKEN_SUPPLY } from '../src/plan.js';
 import {
@@ -79,6 +79,8 @@ export class FakeChain implements Chain {
   readonly calls: string[] = [];
   /** When set, `getBalance` fails with it. */
   failBalanceWith: ChainError | null = null;
+  /** When set, the n-th call of `getBalance` (counting from 1) fails with its error. */
+  failBalanceAt: { at: number; error: ChainError } | null = null;
   /** When set, the n-th call of `method` (counting from 1) fails with `error`. */
   failCall: { method: string; at: number; error: ChainError } | null = null;
   /**
@@ -92,9 +94,14 @@ export class FakeChain implements Chain {
    */
   afterLockCheck: ((method: string) => void) | null = null;
   private readonly counters = new Map<string, number>();
+  private balanceCalls = 0;
 
   async getBalance(address: string): Promise<bigint> {
     this.calls.push(`getBalance ${address}`);
+    this.balanceCalls += 1;
+    if (this.failBalanceAt !== null && this.failBalanceAt.at === this.balanceCalls) {
+      throw this.failBalanceAt.error;
+    }
     if (this.failBalanceWith !== null) {
       throw this.failBalanceWith;
     }
@@ -315,4 +322,17 @@ export function putSetOnChain(chain: FakeChain, set: SetRecord, owner: string): 
 /** A result file that holds the given sets. */
 export function resultFileOf(sets: SetRecord[]): ResultFile {
   return { version: 1, sets };
+}
+
+/** The system program's address, for the logs of a refusal. */
+export const SYSTEM_PROGRAM = '11111111111111111111111111111111';
+
+/**
+ * A transaction refused by a JSON-RPC preflight, with its message and logs.
+ *
+ * It is classified by the same function the real chain module uses, so a
+ * whole-run test with this error checks the real too-little-SOL rule.
+ */
+export function preflightRefusal(message: string, logs: readonly string[] = []): ChainError {
+  return new ChainError(message, 'sendTransaction', isInsufficientSolError(message, logs));
 }

@@ -60,14 +60,23 @@ export function lockLostMessage(lockPath: string): string {
 }
 
 /** Too little devnet SOL for what is missing (13.7.6). */
-export function notEnoughSolMessage(address: string, balanceLamports: bigint, neededLamports: bigint): string {
-  return [
+export function notEnoughSolMessage(
+  address: string,
+  balanceLamports: bigint,
+  neededLamports: bigint,
+  balanceIsOlder = false,
+): string {
+  const lines = [
     `The setup key ${address} has ${formatSol(balanceLamports)} SOL on devnet.`,
     `What is missing needs ${formatSol(neededLamports)} SOL.`,
     '',
     `Get devnet SOL for this address at ${FAUCET}, then run the tool again.`,
     'What the tool has made so far is kept.',
-  ].join('\n');
+  ];
+  if (balanceIsOlder) {
+    lines.push('The balance could not be read again, so it may be older than the time of this stop.');
+  }
+  return lines.join('\n');
 }
 
 /** A saved account of the set is gone or has another owner (13.7.6). */
