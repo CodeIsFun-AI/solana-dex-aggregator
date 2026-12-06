@@ -79,3 +79,9 @@ export function isAddress(text: string): boolean {
   const bytes = decodeBase58(text);
   return bytes !== null && bytes.length === 32;
 }
+
+/** True when the text is a base58 transaction signature of exactly 64 bytes. */
+export function isSignature(text: string): boolean {
+  const bytes = decodeBase58(text);
+  return bytes !== null && bytes.length === 64;
+}
