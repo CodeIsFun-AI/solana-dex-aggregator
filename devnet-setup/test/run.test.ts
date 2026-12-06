@@ -356,6 +356,8 @@ describe('the whole file is checked before any set is chosen or saved (13.7.5)',
       expect(run.err).toContain('Result file not valid');
       expect(run.err).toContain(probe.where);
       expect(run.err).toContain(`"${probe.field}"`);
+      // A problem of the file form never ends in "Set broken", which asks for a new set.
+      expect(run.err).not.toContain('Set 1 is broken');
       // No chain call: the file check is before the chain and before any set is chosen.
       expect(chain.calls).toEqual([]);
       // The file is unchanged, byte for byte.
