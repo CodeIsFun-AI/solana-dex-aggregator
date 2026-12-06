@@ -14,6 +14,7 @@ import {
   SYSTEM_PROGRAM,
   completeSet,
   folderEnv,
+  poolRecord,
   preflightRefusal,
   putSetOnChain,
   removeFolder,
@@ -117,8 +118,9 @@ describe('the run frame (13.7.5)', () => {
 
     expect(run.code).toBe(0);
     expect(run.out).toContain('Missing:');
-    // The tokens are made now, so only the pools are still missing.
-    expect(run.out).toContain('0.880000000 SOL');
+    // The tokens and the three Raydium pools are made now, so only the Orca
+    // and Meteora pools are still missing (0.02 + 0.18 SOL, 13.7.6).
+    expect(run.out).toContain('0.200000000 SOL');
   });
 
   it('makes the six tokens of a new set when the balance is enough (13.7.4)', async () => {
@@ -127,14 +129,20 @@ describe('the run frame (13.7.5)', () => {
     const run = await runTool(folderEnv(folder), [], chain);
 
     expect(run.code).toBe(0);
-    expect(run.out).toContain('Set 1: 6 of 6 tokens and 0 of 5 pools are made.');
-    for (const dex of ['Raydium AMM v4', 'Raydium CPMM', 'Orca Whirlpools', 'Raydium CLMM', 'Meteora DLMM']) {
-      expect(run.out).toContain(dex);
-    }
+    expect(run.out).toContain('Set 1: 6 of 6 tokens and 3 of 5 pools are made.');
+    // The three Raydium pools are made; the Orca and Meteora pools are missing.
+    expect(run.out).toContain('Pool 3 Orca Whirlpools');
+    expect(run.out).toContain('Pool 5 Meteora DLMM');
     expect(run.out).toContain(path.join(folder, 'sets.json'));
 
     const result = readResultFile(path.join(folder, 'sets.json'));
-    const tokens = result.sets[0]?.tokens ?? [];
+    const set = result.sets[0];
+    expect(set?.pools.map((pool) => pool.number)).toEqual([1, 2, 4]);
+    expect(set?.pools.map((pool) => pool.dex)).toEqual(['Raydium AMM v4', 'Raydium CPMM', 'Raydium CLMM']);
+    // Pool 1 has its own OpenBook market; pool 4 has its position.
+    expect(set?.pools[0]?.accounts.map((account) => account.name)).toEqual(['market']);
+    expect(set?.pools[2]?.accounts.map((account) => account.name)).toEqual(['position']);
+    const tokens = set?.tokens ?? [];
     expect(tokens.map((token) => token.symbol)).toEqual(['TST1', 'TST2', 'TST3', 'TST4', 'TST5', 'TST6']);
     for (const token of tokens) {
       expect(token.metadataAccount).not.toBeNull();
@@ -265,7 +273,7 @@ describe('the run frame (13.7.5)', () => {
     const run = await runTool(folderEnv(folder), ['--new-set'], chain);
 
     expect(run.code).toBe(0);
-    expect(run.out).toContain('Set 2: 6 of 6 tokens and 0 of 5 pools are made.');
+    expect(run.out).toContain('Set 2: 6 of 6 tokens and 3 of 5 pools are made.');
     const result = readResultFile(path.join(folder, 'sets.json'));
     expect(result.sets).toHaveLength(2);
     expect(result.sets[0]).toEqual(first);
@@ -287,6 +295,118 @@ describe('the run frame (13.7.5)', () => {
     expect(run.err).toContain('not JSON');
     expect(chain.calls).toEqual([]);
     expect(existsSync(path.join(folder, 'sets.json'))).toBe(true);
+  });
+});
+
+describe('the Raydium pool step (SOLANADEXA-17 AC 6, AC 7, AC 9)', () => {
+  /** The system program's logs of a refusal for too few lamports. */
+  function insufficientLogs(): string[] {
+    return [
+      `Program ${SYSTEM_PROGRAM} invoke [1]`,
+      'Program log: Transfer: insufficient lamports 100, need 200000',
+      `Program ${SYSTEM_PROGRAM} failed: custom program error: 0x1`,
+    ];
+  }
+
+  it('makes pools 1, 2, and 4 only, each with its extra accounts (13.7.4)', async () => {
+    const { folder, chain } = await folderWithFundedKey();
+
+    const run = await runTool(folderEnv(folder), [], chain);
+
+    expect(run.code).toBe(0);
+    // This task makes the three Raydium pools; Orca and Meteora come later.
+    expect(chain.calls.filter((call) => call.startsWith('createRaydiumPool '))).toEqual([
+      expect.stringMatching(/^createRaydiumPool 1 /),
+      expect.stringMatching(/^createRaydiumPool 2 /),
+      expect.stringMatching(/^createRaydiumPool 4 /),
+    ]);
+    const set = readResultFile(path.join(folder, 'sets.json')).sets[0];
+    expect(set?.pools.map((pool) => pool.number)).toEqual([1, 2, 4]);
+    const pool1 = set?.pools[0];
+    expect(pool1?.accounts).toHaveLength(1);
+    expect(pool1?.accounts[0]?.name).toBe('market');
+    expect(pool1?.accounts[0]?.program).toBe('EoTcMgcDRTJVZDMZWBoU6rhYHZfkNTVEAfz3uUJRcYGj');
+    const pool4 = set?.pools[2];
+    expect(pool4?.accounts).toHaveLength(1);
+    expect(pool4?.accounts[0]?.name).toBe('position');
+    const position = pool4?.accounts[0]?.address as string;
+    expect(chain.owners.get(position)).toBe('DRayAUgENGQBKVaX8owNhgzkEDyoHTGVEGHVJT1E9pfH');
+  });
+
+  it('makes nothing new on a second run and changes no pool (AC 7, PD-38)', async () => {
+    const { folder, chain } = await folderWithFundedKey();
+    expect((await runTool(folderEnv(folder), [], chain)).code).toBe(0);
+    const afterFirst = readResultFile(path.join(folder, 'sets.json'));
+    const poolAddresses = afterFirst.sets[0]?.pools.map((pool) => pool.address);
+
+    const callsBefore = chain.calls.length;
+    const secondRun = await runTool(folderEnv(folder), [], chain);
+
+    expect(secondRun.code).toBe(0);
+    expect(chain.calls.slice(callsBefore).filter((call) => call.startsWith('createRaydiumPool '))).toEqual([]);
+    expect(chain.calls.slice(callsBefore).filter((call) => call.startsWith('openClmmPosition '))).toEqual([]);
+    const afterSecond = readResultFile(path.join(folder, 'sets.json'));
+    expect(afterSecond).toEqual(afterFirst);
+    expect(afterSecond.sets[0]?.pools.map((pool) => pool.address)).toEqual(poolAddresses);
+  });
+
+  it('makes only the missing position of an existing CLMM pool (13.7.5)', async () => {
+    const folder = await folderWithKey();
+    const address = keyAddress(folder);
+    const fourWithoutPosition = { ...poolRecord(4), accounts: [] };
+    const set = {
+      ...completeSet(1),
+      pools: [poolRecord(1), poolRecord(2), fourWithoutPosition],
+    };
+    writeResultFile(path.join(folder, 'sets.json'), resultFileOf([set]));
+    const chain = new FakeChain();
+    putSetOnChain(chain, set, address);
+    chain.balances.set(address, 10n * LAMPORTS_PER_SOL);
+
+    const run = await runTool(folderEnv(folder), [], chain);
+
+    expect(run.code).toBe(0);
+    expect(chain.calls.filter((call) => call.startsWith('createRaydiumPool '))).toEqual([]);
+    const opened = chain.calls.filter((call) => call.startsWith('openClmmPosition '));
+    expect(opened).toHaveLength(1);
+    expect(opened[0]).toContain(ADDRESS.pool4);
+    const saved = readResultFile(path.join(folder, 'sets.json')).sets[0]?.pools.find((pool) => pool.number === 4);
+    expect(saved?.address).toBe(ADDRESS.pool4);
+    expect(saved?.accounts.map((account) => account.name)).toEqual(['position']);
+  });
+
+  it('keeps the pools it made when it stops, and a later run makes only the rest (AC 9)', async () => {
+    const { folder, chain, address } = await folderWithFundedKey();
+    chain.balances.set(address, THRESHOLD);
+    chain.failCall = {
+      method: 'createRaydiumPool',
+      at: 2,
+      error: preflightRefusal(CUSTOM_ERROR_0X1, insufficientLogs()),
+    };
+
+    const stopped = await runTool(folderEnv(folder), [], chain);
+
+    expect(stopped.code).toBe(1);
+    // The too-little-SOL stop of 13.7.6, with the cost of what is still missing.
+    expect(stopped.err).toContain(`The setup key ${address} has`);
+    expect(stopped.err).toContain('https://faucet.solana.com');
+    expect(stopped.err).toContain('kept');
+    const afterStop = readResultFile(path.join(folder, 'sets.json')).sets[0];
+    expect(afterStop?.pools.map((pool) => pool.number)).toEqual([1]);
+    const pool1Address = afterStop?.pools[0]?.address;
+
+    chain.failCall = null;
+    const callsBefore = chain.calls.length;
+    const wentOn = await runTool(folderEnv(folder), [], chain);
+
+    expect(wentOn.code).toBe(0);
+    // Pool 1 is skipped; only pools 2 and 4 are made.
+    expect(chain.calls.slice(callsBefore).filter((call) => call.startsWith('createRaydiumPool '))).toEqual([
+      expect.stringMatching(/^createRaydiumPool 2 /),
+      expect.stringMatching(/^createRaydiumPool 4 /),
+    ]);
+    const pools = readResultFile(path.join(folder, 'sets.json')).sets[0]?.pools ?? [];
+    expect(pools.find((pool) => pool.number === 1)?.address).toBe(pool1Address);
   });
 });
 
@@ -870,14 +990,16 @@ describe('the supply of a token (13.7.5, Review finding R1-1 of SOLANADEXA-93)',
       spendTokenAccount(chain, token.mint, address, ONE_MILLION_TOKENS);
     }
 
-    // Only the five pools are missing: 0.88 SOL, plus the 0.01 SOL spare.
-    chain.balances.set(address, POOLS_NEEDED + 10_000_000n);
+    // Only pools 3 and 5 are missing after the first run: 0.20 SOL, plus the
+    // 0.01 SOL spare.
+    const ORCA_AND_METEORA_NEEDED = 200_000_000n;
+    chain.balances.set(address, ORCA_AND_METEORA_NEEDED + 10_000_000n);
 
     const callsBefore = chain.calls.length;
     const run = await runTool(folderEnv(folder), [], chain);
 
     expect(run.code).toBe(0);
-    expect(run.out).toContain('0.880000000 SOL');
+    expect(run.out).toContain('0.200000000 SOL');
     expect(run.out).not.toContain('token with its metadata and supply');
     expect(chain.calls.slice(callsBefore).filter((call) => call.startsWith('mintSupply'))).toEqual([]);
   });

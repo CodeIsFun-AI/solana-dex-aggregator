@@ -9,7 +9,15 @@ import path from 'node:path';
 import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from '@solana/spl-token';
 import { Keypair, PublicKey } from '@solana/web3.js';
 
-import { isInsufficientSolError, type Chain, type MintInfo } from '../src/chain.js';
+import {
+  isInsufficientSolError,
+  type Chain,
+  type MadePool,
+  type MadePoolAccount,
+  type MintInfo,
+  type PoolToken,
+  type RaydiumPoolNumber,
+} from '../src/chain.js';
 import { ChainError } from '../src/errors.js';
 import { TEST_TOKEN_DECIMALS, TEST_TOKEN_SUPPLY } from '../src/plan.js';
 import {
@@ -162,6 +170,36 @@ export class FakeChain implements Chain {
     this.calls.push(`mintSupply ${mint} ${amount.toString()}`);
   }
 
+  async createRaydiumPool(
+    poolNumber: RaydiumPoolNumber,
+    tokens: readonly [PoolToken, PoolToken],
+  ): Promise<MadePool> {
+    await this.hit('createRaydiumPool');
+    const dex = POOL_DEX[poolNumber];
+    const address = Keypair.generate().publicKey.toBase58();
+    this.owners.set(address, DEVNET_DEX_PROGRAMS[dex]);
+    const accounts: MadePoolAccount[] = [];
+    if (poolNumber === 1) {
+      // The AMM v4 pool has its own OpenBook market (13.7.4).
+      const market = Keypair.generate().publicKey.toBase58();
+      this.owners.set(market, DEVNET_OPENBOOK_PROGRAM);
+      accounts.push({ name: 'market', address: market, program: DEVNET_OPENBOOK_PROGRAM });
+    }
+    this.calls.push(
+      `createRaydiumPool ${poolNumber} ${tokens[0].address} ${tokens[1].address} ${address}`,
+    );
+    return { address, accounts };
+  }
+
+  async openClmmPosition(poolAddress: string): Promise<MadePoolAccount> {
+    await this.hit('openClmmPosition');
+    const address = Keypair.generate().publicKey.toBase58();
+    const program = DEVNET_DEX_PROGRAMS['Raydium CLMM'];
+    this.owners.set(address, program);
+    this.calls.push(`openClmmPosition ${poolAddress} ${address}`);
+    return { name: 'position', address, program };
+  }
+
   /** The n-th call of a method, so a test can make one of them fail. */
   private async hit(method: string): Promise<void> {
     // Every transaction checks the run's lock right before it is sent, as the
@@ -253,6 +291,13 @@ export function tokenRecord(index: number): TokenRecord {
     metadataAccount: METADATA_ACCOUNTS[index] as string,
   };
 }
+
+/** The DEX of each Raydium pool this tool makes (13.7.4). */
+const POOL_DEX: Record<RaydiumPoolNumber, 'Raydium AMM v4' | 'Raydium CPMM' | 'Raydium CLMM'> = {
+  1: 'Raydium AMM v4',
+  2: 'Raydium CPMM',
+  4: 'Raydium CLMM',
+};
 
 /** The pool plans of a fixture set: the DEX, its two symbols, and its extra accounts. */
 const POOL_FIXTURES: { number: number; dex: PoolRecord['dex']; a: TokenRecord['symbol']; b: TokenRecord['symbol'] }[] = [

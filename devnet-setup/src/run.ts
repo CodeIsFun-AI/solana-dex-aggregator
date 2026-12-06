@@ -36,9 +36,11 @@ import {
   listMissing,
   readResultFile,
   useSaveCheck,
+  withPoolRecord,
   withTokenRecord,
   writeResultFile,
 } from './result-file.js';
+import { makeMissingPools } from './pools.js';
 import { makeMissingTokens } from './tokens.js';
 import { stepStop } from './stops.js';
 
@@ -169,7 +171,7 @@ async function runWithLock(
 
   // The token step of 13.7.4 and 13.7.5: mints, metadata, and supply. It also
   // checks every token on every run, so a token whose supply was not made yet
-  // is finished. The pools and the stock come in later tasks of the same feature.
+  // is finished. The stock comes in a later task of the same feature.
   try {
     set = await makeMissingTokens(set, {
       chain,
@@ -182,6 +184,31 @@ async function runWithLock(
   } catch (error) {
     if (error instanceof ChainError) {
       throw await stepStop(`making the tokens of set ${set.number}`, error, {
+        chain,
+        address: key.address,
+        resultPath,
+        setNumber: set.number,
+        wallet: options.wallet,
+        lastBalanceLamports: balanceLamports,
+      });
+    }
+    throw error;
+  }
+
+  // The Raydium pools of 13.7.4 and 13.7.5: AMM v4 with its market, CPMM, and
+  // CLMM with its position. What exists is skipped; a missing position of an
+  // existing pool is made (PD-38). Orca and Meteora pools come in later tasks.
+  try {
+    set = await makeMissingPools(set, {
+      chain,
+      save: (record) => {
+        result = withPoolRecord(result, set.number, record);
+        writeResultFile(resultPath, result);
+      },
+    });
+  } catch (error) {
+    if (error instanceof ChainError) {
+      throw await stepStop(`making the pools of set ${set.number}`, error, {
         chain,
         address: key.address,
         resultPath,

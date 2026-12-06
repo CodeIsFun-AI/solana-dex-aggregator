@@ -1,3 +1,4 @@
+import { Keypair, TransactionMessage, VersionedTransaction } from '@solana/web3.js';
 import { describe, expect, it } from 'vitest';
 
 import { ChainError } from '../src/errors.js';
@@ -128,6 +129,51 @@ describe('the lock check on the send path (13.7.2, 13.7.3)', () => {
     });
 
     await expect(chain.mintSupply(WALLET, WALLET, 1n)).rejects.toBeInstanceOf(LockLostError);
+
+    expect(calls.map(methodOf)).not.toContain('sendTransaction');
+  });
+});
+
+/** A transaction of the shape the Raydium SDK builds, for the send path. */
+function preparedTransaction(key: SetupKey): VersionedTransaction {
+  const payer = Keypair.fromSecretKey(key.secretKey);
+  const message = new TransactionMessage({
+    payerKey: payer.publicKey,
+    recentBlockhash: '11111111111111111111111111111111',
+    instructions: [],
+  }).compileToV0Message();
+  return new VersionedTransaction(message);
+}
+
+describe('the send path of a Raydium pool transaction (SOLANADEXA-94)', () => {
+  it('sends a pool transaction through the one send function, after the lock check', async () => {
+    const key = makeKey();
+    const events: string[] = [];
+    const { chain } = chainWith((call) => {
+      events.push(methodOf(call));
+      return sendAnswer(call);
+    }, { key, lockCheck: () => events.push('lock check') });
+
+    const sent = await chain.sendAndConfirm(preparedTransaction(key), []);
+
+    expect(sent.signature).toBe('5'.repeat(88));
+    const sendAt = events.indexOf('sendTransaction');
+    expect(sendAt).toBeGreaterThan(0);
+    expect(events[sendAt - 1]).toBe('lock check');
+  });
+
+  it('sends no pool transaction when the lock check fails before it', async () => {
+    const key = makeKey();
+    const { chain, calls } = chainWith(sendAnswer, {
+      key,
+      lockCheck: () => {
+        throw new LockLostError('/tmp/dexagg-devnet/run.lock');
+      },
+    });
+
+    await expect(chain.sendAndConfirm(preparedTransaction(key), [])).rejects.toBeInstanceOf(
+      LockLostError,
+    );
 
     expect(calls.map(methodOf)).not.toContain('sendTransaction');
   });
