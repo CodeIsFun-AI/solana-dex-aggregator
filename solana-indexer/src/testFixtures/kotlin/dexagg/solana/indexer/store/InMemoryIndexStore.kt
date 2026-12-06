@@ -73,4 +73,9 @@ class InMemoryIndexStore : IndexStore {
         check()
         state[key] = value
     }
+
+    override fun isEmpty(): Boolean {
+        check()
+        return pools.isEmpty() && tokens.isEmpty() && state.isEmpty()
+    }
 }
