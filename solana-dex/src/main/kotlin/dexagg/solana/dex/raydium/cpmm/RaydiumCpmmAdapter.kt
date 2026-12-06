@@ -1,5 +1,6 @@
 package dexagg.solana.dex.raydium.cpmm
 
+import dexagg.solana.dex.keys.Network
 import dexagg.solana.dex.keys.NetworkAddresses
 import dexagg.solana.dex.keys.ProgramIds
 import dexagg.solana.dex.keys.Pubkey
@@ -26,12 +27,14 @@ data class RaydiumCpmmStatic(
 
 /**
  * The adapter of Raydium CPMM (architecture.md 6.4 and 6.5). Mint A is token 0, mint B is token 1.
+ * [network] decides the program address and every address derived from it (architecture.md 13.2).
  * Reserves are the vault amounts minus the fees owed (protocol, fund, creator). Every function gives `null` or a
  * failure for broken data; none of them throws for bad chain data.
  */
-internal class RaydiumCpmmNetworkAdapter(
-    private val addresses: NetworkAddresses,
+class RaydiumCpmmAdapter(
+    network: Network,
 ) : DexAdapter {
+    private val addresses: NetworkAddresses = NetworkAddresses.of(network)
     override val dexName: String = "Raydium CPMM"
     override val programId: Pubkey = addresses.raydiumCpmm
     override val discovery: PoolDiscovery =
@@ -197,9 +200,3 @@ internal class RaydiumCpmmNetworkAdapter(
         return PriceFraction(reserve1, reserve0)
     }
 }
-
-/**
- * The Raydium CPMM adapter of mainnet, for callers that have not chosen a network yet. A service run takes the
- * adapter of its network from [dexagg.solana.dex.pool.DexAdapters] (architecture.md 13.2).
- */
-object RaydiumCpmmAdapter : DexAdapter by RaydiumCpmmNetworkAdapter(NetworkAddresses.MAINNET)

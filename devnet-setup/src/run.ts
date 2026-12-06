@@ -15,7 +15,7 @@ import path from 'node:path';
 import type { Chain } from './chain.js';
 import { ChainError, OptionError, Stop } from './errors.js';
 import { makeKey, readKeyFile, writeKeyFile, type SetupKey } from './key.js';
-import { LockHeldError, acquireLock } from './lock.js';
+import { LockHeldError, acquireLock, type Lock } from './lock.js';
 import {
   brokenSetMessage,
   firstRunMessage,
@@ -35,6 +35,7 @@ import {
   costOf,
   listMissing,
   readResultFile,
+  useSaveCheck,
   withTokenRecord,
   writeResultFile,
 } from './result-file.js';
@@ -47,8 +48,11 @@ export interface RunDeps {
   readonly stderr: (text: string) => void;
   /** The current time in milliseconds since the epoch. */
   readonly now: () => number;
-  /** The chain of the `--rpc` address, with the key that signs its transactions. */
-  readonly makeChain: (rpcUrl: string, key: SetupKey) => Chain;
+  /**
+   * The chain of the `--rpc` address, with the key that signs its transactions
+   * and the check of the run's lock, which the chain calls before each send.
+   */
+  readonly makeChain: (rpcUrl: string, key: SetupKey, lockCheck: () => void) => Chain;
 }
 
 /**
@@ -82,20 +86,24 @@ export async function runSetup(argv: readonly string[], deps: RunDeps): Promise<
     return 1;
   }
 
-  let release: () => void;
+  let lock: Lock;
   try {
-    release = acquireLock(folder, deps.now());
+    lock = acquireLock(folder, deps.now);
   } catch (error) {
     if (error instanceof LockHeldError) {
-      deps.stderr(`${lockHeldMessage(error.lockPath)}\n`);
+      deps.stderr(`${lockHeldMessage(error.lockPath, error.lockTime)}\n`);
       return 1;
     }
     deps.stderr(`The lock file in ${folder} cannot be made: ${reasonOf(error)}\n`);
     return 1;
   }
 
+  // Every save of the result file checks this run's lock (13.7.2), so no step
+  // can skip it.
+  const resultPath = path.join(folder, RESULT_FILE);
+  useSaveCheck(resultPath, () => lock.check());
   try {
-    return await runWithLock(folder, options, deps);
+    return await runWithLock(folder, options, deps, () => lock.check());
   } catch (error) {
     if (error instanceof Stop) {
       deps.stderr(`${error.message}\n`);
@@ -103,11 +111,17 @@ export async function runSetup(argv: readonly string[], deps: RunDeps): Promise<
     }
     throw error;
   } finally {
-    release();
+    useSaveCheck(resultPath, null);
+    lock.release();
   }
 }
 
-async function runWithLock(folder: string, options: Options, deps: RunDeps): Promise<number> {
+async function runWithLock(
+  folder: string,
+  options: Options,
+  deps: RunDeps,
+  checkLock: () => void,
+): Promise<number> {
   const keyPath = path.join(folder, KEY_FILE);
   const resultPath = path.join(folder, RESULT_FILE);
 
@@ -131,7 +145,9 @@ async function runWithLock(folder: string, options: Options, deps: RunDeps): Pro
   }
   let set = chosen;
 
-  const chain = deps.makeChain(options.rpc, key);
+  // Every transaction of every step goes through this chain, whose one send
+  // function checks the lock (13.7.2, 13.7.3).
+  const chain = deps.makeChain(options.rpc, key, checkLock);
 
   const broken = await inStep(`checking the saved accounts of set ${set.number}`, () =>
     checkSavedAccounts(set, chain),

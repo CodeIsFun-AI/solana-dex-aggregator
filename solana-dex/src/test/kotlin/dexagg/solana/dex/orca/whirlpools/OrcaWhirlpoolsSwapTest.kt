@@ -1,6 +1,7 @@
 package dexagg.solana.dex.orca.whirlpools
 
 import dexagg.core.market.QuoteResult
+import dexagg.solana.dex.keys.Network
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.pool.BuildContext
 import dexagg.solana.dex.pool.BuildResult
@@ -18,7 +19,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class OrcaWhirlpoolsSwapTest {
-    private val adapter = OrcaWhirlpoolsAdapter()
+    private val adapter = OrcaWhirlpoolsAdapter(Network.MAINNET)
     private val owner = adapter.programId
     private val noFee = MintData(6, null, null)
 
@@ -67,9 +68,9 @@ class OrcaWhirlpoolsSwapTest {
         val static = adapter.decodePool(key(f.address), poolAccount) as OrcaWhirlpoolsStatic
         val accounts = mutableMapOf<Pubkey, SolanaAccount?>()
         for (start in f.tickArrayStarts) {
-            accounts[WhirlpoolTickArrays.tickArrayAddress(static.address, start)] = account(tickArrayFile(f, start))
+            accounts[WhirlpoolTickArrays.tickArrayAddress(static.address, start, owner)] = account(tickArrayFile(f, start))
         }
-        if (static.usesAdaptiveFee) accounts[WhirlpoolTickArrays.oracleAddress(static.address)] = account("${f.name}-oracle")
+        if (static.usesAdaptiveFee) accounts[WhirlpoolTickArrays.oracleAddress(static.address, owner)] = account("${f.name}-oracle")
         return Read(static, poolAccount, accounts)
     }
 
@@ -183,7 +184,7 @@ class OrcaWhirlpoolsSwapTest {
     @Test
     fun `a pool with no read tick array gives NotEnoughLiquidity in both directions`() {
         val read = read(ts4)
-        for (start in ts4.tickArrayStarts) read.accounts.remove(WhirlpoolTickArrays.tickArrayAddress(read.static.address, start))
+        for (start in ts4.tickArrayStarts) read.accounts.remove(WhirlpoolTickArrays.tickArrayAddress(read.static.address, start, owner))
         val pool = built(read)
         assertEquals(QuoteResult.NotEnoughLiquidity, quoteAtoB(pool, 1_000))
         assertEquals(QuoteResult.NotEnoughLiquidity, pool.quote(pool.tokenB, BigInteger.valueOf(1_000)))
@@ -197,7 +198,7 @@ class OrcaWhirlpoolsSwapTest {
         for (missing in listOf<SolanaAccount?>(null, SolanaAccount(owner, ByteArray(10)))) {
             val read = read(ts4)
             // the arrays at -24640 and -24992 are read, but the one between the current array and them is not
-            read.accounts[WhirlpoolTickArrays.tickArrayAddress(read.static.address, -24288)] = missing
+            read.accounts[WhirlpoolTickArrays.tickArrayAddress(read.static.address, -24288, owner)] = missing
             val pool = built(read)
             assertEquals(QuoteResult.NotEnoughLiquidity, quoteAtoB(pool, amount))
             assertEquals(quoteAtoB(full, 1_000_000), quoteAtoB(pool, 1_000_000))
@@ -207,12 +208,12 @@ class OrcaWhirlpoolsSwapTest {
     @Test
     fun `a tick array of another pool or another start index stops the swap`() {
         val read = read(ts4)
-        read.accounts[WhirlpoolTickArrays.tickArrayAddress(read.static.address, -24288)] = account(tickArrayFile(ts4, -24992))
+        read.accounts[WhirlpoolTickArrays.tickArrayAddress(read.static.address, -24288, owner)] = account(tickArrayFile(ts4, -24992))
         assertEquals(QuoteResult.NotEnoughLiquidity, quoteAtoB(built(read), 3_000_000_000_000L))
         val other = read(ts4)
         val data = fixture(tickArrayFile(ts4, -24288)).copyOf()
         data[9956] = (data[9956] + 1).toByte() // the pool key of the fixed format
-        other.accounts[WhirlpoolTickArrays.tickArrayAddress(other.static.address, -24288)] = SolanaAccount(owner, data)
+        other.accounts[WhirlpoolTickArrays.tickArrayAddress(other.static.address, -24288, owner)] = SolanaAccount(owner, data)
         assertEquals(QuoteResult.NotEnoughLiquidity, quoteAtoB(built(other), 3_000_000_000_000L))
     }
 
@@ -227,8 +228,8 @@ class OrcaWhirlpoolsSwapTest {
             assertTrue(pool.dataTime != null)
         }
         assertTrue(
-            WhirlpoolDecoder.tickArray(account(tickArrayFile(ts4, -23936)))!!.dynamic.not() &&
-                WhirlpoolDecoder.tickArray(account(tickArrayFile(adaptive, -13376)))!!.dynamic,
+            WhirlpoolDecoder.tickArray(account(tickArrayFile(ts4, -23936)), owner)!!.dynamic.not() &&
+                WhirlpoolDecoder.tickArray(account(tickArrayFile(adaptive, -13376)), owner)!!.dynamic,
         )
     }
 
@@ -254,14 +255,14 @@ class OrcaWhirlpoolsSwapTest {
     @Test
     fun `an adaptive fee pool without a valid oracle, or not yet open, is a build failure`() {
         val missing = read(adaptive)
-        missing.accounts.remove(WhirlpoolTickArrays.oracleAddress(missing.static.address))
+        missing.accounts.remove(WhirlpoolTickArrays.oracleAddress(missing.static.address, owner))
         assertIs<BuildResult.Failed>(build(missing))
         val wrong = read(adaptive)
-        wrong.accounts[WhirlpoolTickArrays.oracleAddress(wrong.static.address)] = account("adaptive-ts1-pool")
+        wrong.accounts[WhirlpoolTickArrays.oracleAddress(wrong.static.address, owner)] = account("adaptive-ts1-pool")
         assertIs<BuildResult.Failed>(build(wrong))
         // trading starts at 1759770000 (offset 40 of the oracle)
         val notOpen = read(adaptive)
-        notOpen.accounts[WhirlpoolTickArrays.oracleAddress(notOpen.static.address)] =
+        notOpen.accounts[WhirlpoolTickArrays.oracleAddress(notOpen.static.address, owner)] =
             changed(adaptive, "oracle") {
                 java.nio.ByteBuffer
                     .wrap(it)

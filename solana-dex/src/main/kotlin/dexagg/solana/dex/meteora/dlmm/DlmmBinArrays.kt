@@ -1,6 +1,5 @@
 package dexagg.solana.dex.meteora.dlmm
 
-import dexagg.solana.dex.keys.NetworkAddresses
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.keys.findProgramAddress
 import java.math.BigInteger
@@ -31,7 +30,7 @@ object DlmmBinArrays {
     fun binArrayAddress(
         pair: Pubkey,
         index: Long,
-        programId: Pubkey = NetworkAddresses.MAINNET.meteoraDlmm,
+        programId: Pubkey,
     ): Pubkey {
         val indexBytes =
             ByteBuffer
@@ -45,7 +44,7 @@ object DlmmBinArrays {
     /** The address of the bitmap extension of [pair]. The account exists only for some pairs. */
     fun bitmapExtensionAddress(
         pair: Pubkey,
-        programId: Pubkey = NetworkAddresses.MAINNET.meteoraDlmm,
+        programId: Pubkey,
     ): Pubkey = findProgramAddress(listOf(BITMAP_SEED, pair.toBytes()), programId).address
 
     /**

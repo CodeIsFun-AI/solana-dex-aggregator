@@ -81,6 +81,16 @@ export class FakeChain implements Chain {
   failBalanceWith: ChainError | null = null;
   /** When set, the n-th call of `method` (counting from 1) fails with `error`. */
   failCall: { method: string; at: number; error: ChainError } | null = null;
+  /**
+   * The run's lock check. Every transaction calls it right before it is sent,
+   * as the real chain does in its one send function (13.7.2, 13.7.3).
+   */
+  lockCheck: () => void = () => {};
+  /**
+   * Called after the lock check of a transaction, before the transaction is
+   * sent, so a test can take the lock over in the middle of a transaction.
+   */
+  afterLockCheck: ((method: string) => void) | null = null;
   private readonly counters = new Map<string, number>();
 
   async getBalance(address: string): Promise<bigint> {
@@ -147,6 +157,10 @@ export class FakeChain implements Chain {
 
   /** The n-th call of a method, so a test can make one of them fail. */
   private async hit(method: string): Promise<void> {
+    // Every transaction checks the run's lock right before it is sent, as the
+    // real chain does in `sendAndConfirm` (13.7.2, 13.7.3).
+    this.lockCheck();
+    this.afterLockCheck?.(method);
     const count = (this.counters.get(method) ?? 0) + 1;
     this.counters.set(method, count);
     if (this.failCall?.method === method && this.failCall.at === count) {
@@ -179,13 +193,19 @@ export interface RunOutput {
   readonly all: string;
 }
 
-/** Runs the tool on the folder, with the fake chain. */
+/**
+ * Runs the tool on the folder, with the fake chain.
+ *
+ * `now` is a fixed time, or a function so a test can move the clock with fake
+ * timers (13.7.2: the renewal and the 5-minute limits).
+ */
 export async function runTool(
   env: Record<string, string | undefined>,
   argv: readonly string[],
-  chain: Chain,
-  now: number = FIXED_NOW,
+  chain: FakeChain,
+  now: number | (() => number) = FIXED_NOW,
 ): Promise<RunOutput> {
+  const clock = typeof now === 'function' ? now : () => now;
   const out: string[] = [];
   const err: string[] = [];
   const code = await runSetup(argv, {
@@ -196,8 +216,11 @@ export async function runTool(
     stderr: (text) => {
       err.push(text);
     },
-    now: () => now,
-    makeChain: () => chain,
+    now: clock,
+    makeChain: (_rpcUrl, _key, lockCheck) => {
+      chain.lockCheck = lockCheck;
+      return chain;
+    },
   });
   const outText = out.join('');
   const errText = err.join('');

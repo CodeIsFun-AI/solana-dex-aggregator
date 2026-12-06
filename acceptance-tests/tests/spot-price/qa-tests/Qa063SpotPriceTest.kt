@@ -25,6 +25,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import dexagg.solana.dex.keys.Network
 
 private val MC = MathContext(60)
 private val ZERO_VAULTS = BigInteger.ZERO to BigInteger.ZERO
@@ -90,9 +91,9 @@ private const val DLMM_STATUS = 82
 private val Q128 = BigInteger.ONE.shiftLeft(128)
 
 class Qa063SpotPriceTest {
-    private val clmm = RaydiumClmmAdapter()
-    private val whirlpools = OrcaWhirlpoolsAdapter()
-    private val dlmm = MeteoraDlmmAdapter()
+    private val clmm = RaydiumClmmAdapter(Network.MAINNET)
+    private val whirlpools = OrcaWhirlpoolsAdapter(Network.MAINNET)
+    private val dlmm = MeteoraDlmmAdapter(Network.MAINNET)
 
     @Test
     fun `Q-063-1 F-11 AC 2 CLMM price is sqrtPrice squared over 2 to the 128 from the pool account`() {
@@ -165,7 +166,7 @@ class Qa063SpotPriceTest {
     @Test
     fun `Q-063-7 F-11 AC 2 AMM v4 price is reserve B over reserve A`() {
         for (name in listOf("raydium-amm-sol-usdc-pool", "raydium-amm-ray-usdc-pool")) {
-            val pool = Pool(RaydiumAmmAdapter, name)
+            val pool = Pool(RaydiumAmmAdapter(Network.MAINNET), name)
             val big = BigInteger.TEN.pow(18)
             val price = assertNotNull(pool.price(vaults = big to big.multiply(BigInteger.valueOf(2))), name)
             assertWithin01Percent(BigDecimal(2), value(price), name)
@@ -175,7 +176,7 @@ class Qa063SpotPriceTest {
     @Test
     fun `Q-063-8 F-11 AC 2 CPMM price is reserve B over reserve A`() {
         for (name in listOf("raydium-cpmm-sol-ego-pool", "raydium-cpmm-sol-useless-pool")) {
-            val pool = Pool(RaydiumCpmmAdapter, name)
+            val pool = Pool(RaydiumCpmmAdapter(Network.MAINNET), name)
             val big = BigInteger.TEN.pow(18)
             val price = assertNotNull(pool.price(vaults = big.multiply(BigInteger.valueOf(4)) to big), name)
             assertWithin01Percent(BigDecimal("0.25"), value(price), name)
@@ -184,12 +185,12 @@ class Qa063SpotPriceTest {
 
     @Test
     fun `Q-063-9 F-11 AC 7 AMM v4 and CPMM with empty reserves give null`() {
-        assertNull(Pool(RaydiumAmmAdapter, "raydium-amm-sol-usdc-pool").price(vaults = ZERO_VAULTS))
-        assertNull(Pool(RaydiumAmmAdapter, "raydium-amm-sol-usdc-pool").price(vaults = BigInteger.ZERO to BigInteger.TEN.pow(18)))
-        assertNull(Pool(RaydiumAmmAdapter, "raydium-amm-sol-usdc-pool").price(vaults = BigInteger.TEN.pow(18) to BigInteger.ZERO))
-        assertNull(Pool(RaydiumCpmmAdapter, "raydium-cpmm-sol-ego-pool").price(vaults = ZERO_VAULTS))
-        assertNull(Pool(RaydiumCpmmAdapter, "raydium-cpmm-sol-ego-pool").price(vaults = BigInteger.ZERO to BigInteger.TEN.pow(18)))
-        assertNull(Pool(RaydiumCpmmAdapter, "raydium-cpmm-sol-ego-pool").price(vaults = BigInteger.TEN.pow(18) to BigInteger.ZERO))
+        assertNull(Pool(RaydiumAmmAdapter(Network.MAINNET), "raydium-amm-sol-usdc-pool").price(vaults = ZERO_VAULTS))
+        assertNull(Pool(RaydiumAmmAdapter(Network.MAINNET), "raydium-amm-sol-usdc-pool").price(vaults = BigInteger.ZERO to BigInteger.TEN.pow(18)))
+        assertNull(Pool(RaydiumAmmAdapter(Network.MAINNET), "raydium-amm-sol-usdc-pool").price(vaults = BigInteger.TEN.pow(18) to BigInteger.ZERO))
+        assertNull(Pool(RaydiumCpmmAdapter(Network.MAINNET), "raydium-cpmm-sol-ego-pool").price(vaults = ZERO_VAULTS))
+        assertNull(Pool(RaydiumCpmmAdapter(Network.MAINNET), "raydium-cpmm-sol-ego-pool").price(vaults = BigInteger.ZERO to BigInteger.TEN.pow(18)))
+        assertNull(Pool(RaydiumCpmmAdapter(Network.MAINNET), "raydium-cpmm-sol-ego-pool").price(vaults = BigInteger.TEN.pow(18) to BigInteger.ZERO))
     }
 
     @Test
@@ -213,7 +214,7 @@ class Qa063SpotPriceTest {
     @Test
     fun `Q-063-12 technical a wrong owner, a wrong size and cut data give null and never throw`() {
         val pools = listOf(Pool(clmm, CLMM_POOLS.first()), Pool(whirlpools, WHIRLPOOL_POOLS.first()), Pool(dlmm, DLMM_POOLS.first()),
-            Pool(RaydiumAmmAdapter, "raydium-amm-sol-usdc-pool"), Pool(RaydiumCpmmAdapter, "raydium-cpmm-sol-ego-pool"))
+            Pool(RaydiumAmmAdapter(Network.MAINNET), "raydium-amm-sol-usdc-pool"), Pool(RaydiumCpmmAdapter(Network.MAINNET), "raydium-cpmm-sol-ego-pool"))
         val big = BigInteger.TEN.pow(18) to BigInteger.TEN.pow(18)
         for (p in pools) {
             val other = pools.first { it.adapter !== p.adapter }.adapter.programId

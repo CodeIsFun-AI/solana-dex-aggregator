@@ -85,6 +85,12 @@ export interface RpcChainDeps {
   readonly fetch?: typeof globalThis.fetch;
   readonly sleep?: (milliseconds: number) => Promise<void>;
   readonly timeoutMs?: number;
+  /**
+   * Checks the run's lock (13.7.2). The chain calls it right before every
+   * `sendTransaction`, inside the one function that sends a transaction, so
+   * no step and no new transaction method can skip it.
+   */
+  readonly lockCheck?: () => void;
 }
 
 interface RpcAnswer {
@@ -115,6 +121,7 @@ export class RpcChain implements Chain {
   private readonly fetchImpl: typeof globalThis.fetch;
   private readonly sleep: (milliseconds: number) => Promise<void>;
   private readonly timeoutMs: number;
+  private readonly lockCheck: (() => void) | null;
 
   constructor(url: string, deps: RpcChainDeps & { readonly key?: SetupKey } = {}) {
     this.url = url;
@@ -122,6 +129,7 @@ export class RpcChain implements Chain {
     this.fetchImpl = deps.fetch ?? globalThis.fetch;
     this.sleep = deps.sleep ?? ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)));
     this.timeoutMs = deps.timeoutMs ?? REQUEST_TIMEOUT_MS;
+    this.lockCheck = deps.lockCheck ?? null;
   }
 
   async getBalance(address: string): Promise<bigint> {
@@ -304,7 +312,14 @@ export class RpcChain implements Chain {
     return { owner, data: Buffer.from(data[0] as string, 'base64') };
   }
 
-  /** Builds, signs, sends one transaction, and waits for its confirmation (13.7.3). */
+  /**
+   * Builds, signs, sends one transaction, and waits for its confirmation
+   * (13.7.3).
+   *
+   * This is the one function that sends a transaction, so the lock check here
+   * covers every transaction of every step, also the steps of SOLANADEXA-94 to
+   * 96 and any later transaction method (13.7.2).
+   */
   private async sendAndConfirm(
     instructions: readonly TransactionInstruction[],
     extraSigners: readonly Keypair[],
@@ -323,6 +338,10 @@ export class RpcChain implements Chain {
     }).compileToV0Message();
     const transaction = new VersionedTransaction(message);
     transaction.sign([keypair, ...extraSigners]);
+
+    // The lock check of 13.7.2, right before the send: a run that lost its lock
+    // sends nothing more. The check throws the "Lock lost" stop of 13.7.6.
+    this.lockCheck?.();
 
     const encoded = Buffer.from(transaction.serialize()).toString('base64');
     const signature = await this.call('sendTransaction', [

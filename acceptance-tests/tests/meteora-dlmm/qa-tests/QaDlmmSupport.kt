@@ -21,6 +21,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.fail
+import dexagg.solana.dex.keys.Network
 
 val PROGRAM: Pubkey = Pubkey.fromBase58("LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo")
 val NO_FEE: MintData = MintData(6, null, null)
@@ -121,7 +122,7 @@ class World(val fx: Fx, pairOverride: ByteArray? = null) {
         out
     }
 
-    fun staticData(a: MeteoraDlmmAdapter = MeteoraDlmmAdapter()): MeteoraDlmmStatic =
+    fun staticData(a: MeteoraDlmmAdapter = MeteoraDlmmAdapter(Network.MAINNET)): MeteoraDlmmStatic =
         assertNotNull(a.decodePool(address, acc(pair))) as MeteoraDlmmStatic
 
     /**
@@ -156,7 +157,7 @@ class World(val fx: Fx, pairOverride: ByteArray? = null) {
         slot: Long? = this.slot,
         a: MintData = NO_FEE,
         b: MintData = NO_FEE,
-    ): BuildResult = MeteoraDlmmAdapter().buildPool(staticData(), acc(pairBytes), accounts, context(time, slot, a, b))
+    ): BuildResult = MeteoraDlmmAdapter(Network.MAINNET).buildPool(staticData(), acc(pairBytes), accounts, context(time, slot, a, b))
 
     fun pool(
         time: Long,

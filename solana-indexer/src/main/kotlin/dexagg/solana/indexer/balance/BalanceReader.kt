@@ -86,7 +86,7 @@ class BalanceReader(
     private val sweepTick: Duration = Duration.ofSeconds(1),
     private val firstPassListener: FirstPassListener = FirstPassListener.NONE,
     /** The network whose vault authorities this reader uses (architecture.md 13.2). */
-    network: Network = Network.MAINNET,
+    network: Network,
 ) : NewPoolListener,
     AutoCloseable {
     private val log = LoggerFactory.getLogger(BalanceReader::class.java)

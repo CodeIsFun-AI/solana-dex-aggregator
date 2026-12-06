@@ -1,5 +1,6 @@
 package dexagg.solana.indexer.discovery
 
+import dexagg.solana.dex.keys.Network
 import dexagg.solana.dex.keys.Pubkey
 import dexagg.solana.dex.meteora.dlmm.MeteoraDlmmAdapter
 import dexagg.solana.dex.orca.whirlpools.OrcaWhirlpoolsAdapter
@@ -38,8 +39,19 @@ import kotlin.test.assertTrue
 
 /** Integration tests of discovery (SOLANADEXA-65) with the fake RPC server and the in-memory [IndexStore]. */
 class DiscoveryServiceIntegrationTest {
+    private val amm = RaydiumAmmAdapter(Network.MAINNET)
+    private val cpmm = RaydiumCpmmAdapter(Network.MAINNET)
+    private val clmm = RaydiumClmmAdapter(Network.MAINNET)
+    private val orca = OrcaWhirlpoolsAdapter(Network.MAINNET)
+    private val dlmm = MeteoraDlmmAdapter(Network.MAINNET)
     private val adapters: List<DexAdapter> =
-        listOf(RaydiumAmmAdapter, RaydiumCpmmAdapter, RaydiumClmmAdapter(), OrcaWhirlpoolsAdapter(), MeteoraDlmmAdapter())
+        listOf(
+            amm,
+            cpmm,
+            clmm,
+            orca,
+            dlmm,
+        )
     private val now = Instant.parse("2026-11-03T12:00:00Z")
     private val clock = Clock.fixed(now, ZoneOffset.UTC)
     private lateinit var server: FakeRpcServer
@@ -147,7 +159,6 @@ class DiscoveryServiceIntegrationTest {
     fun `F-11 AC 1 pools of all five DEXes are in the registry and in the saved data`() {
         val pools = putPools(3)
         // Noise: same program, wrong size; right size, wrong type tag. Neither is a pool.
-        val cpmm = RaydiumCpmmAdapter
         server.putAccount(FakeAccount(address(1, 9).toBase58(), cpmm.programId.toBase58(), 1, false, ByteArray(100)))
         server.putAccount(
             FakeAccount(address(2, 9).toBase58(), cpmm.programId.toBase58(), 1, false, ByteArray(cpmm.discovery.dataSize)),
@@ -178,7 +189,7 @@ class DiscoveryServiceIntegrationTest {
     fun `lookup by mint works for discovered pools`() {
         val pools = putPools(2)
         service().runRound()
-        val keys = keysOf(RaydiumAmmAdapter, pools.getValue(RaydiumAmmAdapter)[0])
+        val keys = keysOf(amm, pools.getValue(amm)[0])
         assertTrue(registry.poolsOfMint(keys.mintA).any { it.address == keys.address })
         assertTrue(registry.poolsOfMint(keys.mintB).any { it.address == keys.address })
     }
@@ -215,12 +226,12 @@ class DiscoveryServiceIntegrationTest {
         val random = ByteArray(128).also { java.util.Random(7).nextBytes(it) }
         random.copyInto(data, 336)
         val newAddress = address(77, 0)
-        val account = Account(RaydiumAmmAdapter.programId.toBase58(), 1, false, data)
+        val account = Account(amm.programId.toBase58(), 1, false, data)
 
         assertTrue(service.addFromStream(newAddress.toBase58(), account))
 
         val found = assertNotNull(registry.get(newAddress))
-        assertEquals(RaydiumAmmAdapter.dexName, found.dex)
+        assertEquals(amm.dexName, found.dex)
         assertEquals(listOf(found.keys()), listened.toList())
         assertTrue(saver.flush())
         val saved = mutableListOf<dexagg.solana.indexer.store.StoredPool>()
@@ -239,14 +250,20 @@ class DiscoveryServiceIntegrationTest {
         assertFalse(service.addFromStream(address(1, 0).toBase58(), Account(address(5, 5).toBase58(), 1, false, data)))
         // Right owner, wrong size.
         assertFalse(
-            service.addFromStream(address(2, 0).toBase58(), Account(RaydiumAmmAdapter.programId.toBase58(), 1, false, ByteArray(10))),
+            service.addFromStream(
+                address(2, 0).toBase58(),
+                Account(amm.programId.toBase58(), 1, false, ByteArray(10)),
+            ),
         )
         // Right owner and size, status that cannot swap (0).
         assertFalse(
-            service.addFromStream(address(3, 0).toBase58(), Account(RaydiumAmmAdapter.programId.toBase58(), 1, false, ByteArray(752))),
+            service.addFromStream(
+                address(3, 0).toBase58(),
+                Account(amm.programId.toBase58(), 1, false, ByteArray(752)),
+            ),
         )
         // Address that is not a key.
-        assertFalse(service.addFromStream("not-a-key", Account(RaydiumAmmAdapter.programId.toBase58(), 1, false, data)))
+        assertFalse(service.addFromStream("not-a-key", Account(amm.programId.toBase58(), 1, false, data)))
         assertEquals(0, registry.size)
         assertTrue(listened.isEmpty())
     }
@@ -258,7 +275,7 @@ class DiscoveryServiceIntegrationTest {
         service.runRound()
         assertEquals(10, registry.size)
 
-        val lost = poolAccount(RaydiumClmmAdapter(), 5555).also { server.putAccount(it) }
+        val lost = poolAccount(clmm, 5555).also { server.putAccount(it) }
         val result = service.runRound()
 
         assertEquals(1, result.newPools)
@@ -272,7 +289,7 @@ class DiscoveryServiceIntegrationTest {
         val pools = putPools(2)
         val service = service()
         service.runRound()
-        val gone = pools.getValue(RaydiumCpmmAdapter)[0]
+        val gone = pools.getValue(cpmm)[0]
         server.removeAccount(gone.pubkey)
 
         val result = service.runRound()
@@ -294,16 +311,16 @@ class DiscoveryServiceIntegrationTest {
         val service = service(flaky)
         service.runRound()
         assertTrue(saver.flush())
-        val goneCpmm = pools.getValue(RaydiumCpmmAdapter)[0]
+        val goneCpmm = pools.getValue(cpmm)[0]
         server.removeAccount(goneCpmm.pubkey)
         val lastBefore = store.getState(IndexStateKeys.LAST_DISCOVERY_AT)
-        val orcaProgram = OrcaWhirlpoolsAdapter().programId.toBase58()
+        val orcaProgram = orca.programId.toBase58()
         flaky.failProgram = orcaProgram
         server.resetRequestCounts()
 
         val failed = service.runRound()
 
-        assertEquals(listOf(OrcaWhirlpoolsAdapter().dexName), failed.failedDexes)
+        assertEquals(listOf(orca.dexName), failed.failedDexes)
         assertEquals(0, failed.removedPools)
         assertEquals(10, registry.size)
         assertTrue(saver.flush())
@@ -328,7 +345,7 @@ class DiscoveryServiceIntegrationTest {
         val pools = putPools(2)
         val service = service()
         service.runRound()
-        server.removeAccount(pools.getValue(RaydiumAmmAdapter)[0].pubkey)
+        server.removeAccount(pools.getValue(amm)[0].pubkey)
         server.mode = FakeRpcMode.DOWN
 
         val result = service.runRound()
@@ -355,8 +372,6 @@ class DiscoveryServiceIntegrationTest {
     /** A scan that restarts (the provider pool changed the provider) forgets what it had seen. */
     @Test
     fun `a restarted scan forgets the pools it saw before the restart`() {
-        val amm = RaydiumAmmAdapter
-
         fun sliceOf(seed: Int) = ByteArray(128).also { java.util.Random(seed.toLong()).nextBytes(it) }
         val poolA = address(1, 0)
         val poolB = address(2, 0)
@@ -423,7 +438,7 @@ class DiscoveryServiceIntegrationTest {
     fun `start runs a round on its own thread, and a failed DEX is scanned again after the retry delay`() {
         putPools(2)
         val flaky = FlakyRpc(client)
-        flaky.failProgram = RaydiumAmmAdapter.programId.toBase58()
+        flaky.failProgram = amm.programId.toBase58()
         val service = service(flaky, retryDelay = Duration.ofMillis(20))
 
         service.start()
@@ -445,7 +460,7 @@ class DiscoveryServiceIntegrationTest {
         val service = service(interval = Duration.ofMillis(30))
         service.start()
         waitFor("a first round") { registry.size == 5 }
-        val extra = poolAccount(RaydiumAmmAdapter, 6666).also { server.putAccount(it) }
+        val extra = poolAccount(amm, 6666).also { server.putAccount(it) }
         waitFor("a later round") { registry.contains(Pubkey.fromBase58(extra.pubkey)) }
         service.stop()
     }
