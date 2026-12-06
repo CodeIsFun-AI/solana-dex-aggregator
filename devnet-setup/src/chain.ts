@@ -23,22 +23,57 @@ import {
   getAssociatedTokenAddressSync,
 } from '@solana/spl-token';
 import {
+  Connection,
   Keypair,
   PublicKey,
   SystemProgram,
   TransactionInstruction,
   TransactionMessage,
   VersionedTransaction,
+  type Signer,
 } from '@solana/web3.js';
 
-import { ChainError } from './errors.js';
+import { ChainError, Stop } from './errors.js';
 import type { SetupKey } from './key.js';
-import { METAPLEX_METADATA_PROGRAM, SPL_TOKEN_PROGRAM } from './programs.js';
+import { DEVNET_DEX_PROGRAMS, METAPLEX_METADATA_PROGRAM, SPL_TOKEN_PROGRAM } from './programs.js';
+import {
+  createAmmV4Pool as makeAmmV4Pool,
+  cpmmPoolAddresses,
+  createClmmPool as makeClmmPool,
+  createCpmmPool as makeCpmmPool,
+  loadRaydium,
+  openClmmPosition as makeClmmPosition,
+  type RaydiumClient,
+} from './raydium.js';
 
 /** The decimals and supply of a mint. */
 export interface MintInfo {
   readonly decimals: number;
   readonly supply: bigint;
+}
+
+/** One token of a pool to make. */
+export interface PoolToken {
+  readonly address: string;
+  /** The mint's decimals (6 for every test token, 13.7.4). */
+  readonly decimals: number;
+}
+
+/** The Raydium pools this task makes (13.7.4, SOLANADEXA-94). */
+export type RaydiumPoolNumber = 1 | 2 | 4;
+
+/** One extra account made beside a pool, such as its market or its position. */
+export interface MadePoolAccount {
+  readonly name: 'market' | 'position';
+  readonly address: string;
+  /** The program that owns the account. */
+  readonly program: string;
+}
+
+/** A pool the chain made, with the extra accounts made beside it. */
+export interface MadePool {
+  readonly address: string;
+  readonly accounts: readonly MadePoolAccount[];
 }
 
 /** The chain calls and token steps the run needs. */
@@ -66,6 +101,18 @@ export interface Chain {
 
   /** Makes `owner`'s token account for the mint when it is missing, then mints `amount` base units. */
   mintSupply(mint: string, owner: string, amount: bigint): Promise<void>;
+
+  /**
+   * Makes one Raydium pool of 13.7.4 with its liquidity, and returns its address
+   * and the extra accounts made with it (the market of pool 1).
+   */
+  createRaydiumPool(
+    poolNumber: RaydiumPoolNumber,
+    tokens: readonly [PoolToken, PoolToken],
+  ): Promise<MadePool>;
+
+  /** Opens the test position of an existing Raydium CLMM pool (tick range of 13.7.4). */
+  openClmmPosition(poolAddress: string): Promise<MadePoolAccount>;
 }
 
 /** The waits before the 2nd, 3rd, 4th, and 5th try (13.7.3). */
@@ -127,6 +174,13 @@ export class RpcChain implements Chain {
   private readonly sleep: (milliseconds: number) => Promise<void>;
   private readonly timeoutMs: number;
   private readonly lockCheck: (() => void) | null;
+  /**
+   * The web3.js connection and the Raydium SDK client, made only when a pool is
+   * made. They read the same `--rpc` address; the SDK reads it directly and
+   * every transaction it builds is sent through `sendAndConfirm` below.
+   */
+  private web3: Connection | null = null;
+  private raydium: RaydiumClient | null = null;
 
   constructor(url: string, deps: RpcChainDeps & { readonly key?: SetupKey } = {}) {
     this.url = url;
@@ -276,6 +330,84 @@ export class RpcChain implements Chain {
     }
   }
 
+  async createRaydiumPool(
+    poolNumber: RaydiumPoolNumber,
+    tokens: readonly [PoolToken, PoolToken],
+  ): Promise<MadePool> {
+    const client = await this.raydiumClient();
+    const send = this.preparedSender();
+    try {
+      switch (poolNumber) {
+        case 1:
+          return await makeAmmV4Pool(client, tokens, send);
+        case 2: {
+          // The CPMM pool account is a PDA, so a pool whose transaction landed
+          // but whose record was not saved is found here and kept (13.7.5).
+          const existing = await this.existingCpmmPool(client, tokens);
+          if (existing !== null) {
+            return existing;
+          }
+          return await makeCpmmPool(client, tokens, send);
+        }
+        case 4:
+          return await makeClmmPool(client, tokens, send);
+      }
+    } catch (error) {
+      throw asPoolError(error, 'createRaydiumPool');
+    }
+  }
+
+  async openClmmPosition(poolAddress: string): Promise<MadePoolAccount> {
+    const client = await this.raydiumClient();
+    try {
+      return await makeClmmPosition(client, poolAddress, this.preparedSender());
+    } catch (error) {
+      throw asPoolError(error, 'openClmmPosition');
+    }
+  }
+
+  /**
+   * An existing CPMM pool of these mints, when its pool account is on devnet.
+   *
+   * The CPMM pool account is a PDA, so its address is known before it exists.
+   * When a run stopped after the pool transaction and before it saved the
+   * record, the next run records the pool instead of failing to make it again
+   * (13.7.5: a pool is made when its account and its liquidity exist; CPMM
+   * makes both in one transaction).
+   */
+  private async existingCpmmPool(
+    client: RaydiumClient,
+    tokens: readonly [PoolToken, PoolToken],
+  ): Promise<MadePool | null> {
+    const program = DEVNET_DEX_PROGRAMS['Raydium CPMM'];
+    for (const address of await cpmmPoolAddresses(client, tokens)) {
+      if ((await this.getAccountOwner(address)) === program) {
+        return { address, accounts: [] };
+      }
+    }
+    return null;
+  }
+
+  /** The Raydium SDK client of the run's `--rpc` address. */
+  private async raydiumClient(): Promise<RaydiumClient> {
+    if (this.raydium !== null) {
+      return this.raydium;
+    }
+    this.web3 ??= new Connection(this.url, 'confirmed');
+    this.raydium = await loadRaydium(this.web3, this.signer());
+    return this.raydium;
+  }
+
+  /** Sends a transaction the Raydium SDK built through the one send function. */
+  private preparedSender(): (
+    transaction: VersionedTransaction,
+    signers: readonly Signer[],
+  ) => Promise<void> {
+    return async (transaction, signers) => {
+      await this.sendAndConfirm(transaction, signers);
+    };
+  }
+
   /** The key that signs the token transactions. */
   private signer(): Keypair {
     if (this.key === null) {
@@ -318,31 +450,47 @@ export class RpcChain implements Chain {
   }
 
   /**
-   * Builds, signs, sends one transaction, and waits for its confirmation
-   * (13.7.3).
+   * Builds (or takes), signs, sends one transaction, and waits for its
+   * confirmation (13.7.3).
    *
    * This is the one function that sends a transaction, so the lock check here
-   * covers every transaction of every step, also the steps of SOLANADEXA-94 to
-   * 96 and any later transaction method (13.7.2).
+   * covers every transaction of every step, also the Raydium pool transactions
+   * of SOLANADEXA-94 and any later transaction method (13.7.2).
    */
-  private async sendAndConfirm(
+  async sendAndConfirm(
+    transaction: VersionedTransaction,
+    extraSigners?: readonly Signer[],
+  ): Promise<{ signature: string; confirmed: boolean }>;
+  async sendAndConfirm(
     instructions: readonly TransactionInstruction[],
-    extraSigners: readonly Keypair[],
+    extraSigners?: readonly Signer[],
+  ): Promise<{ signature: string; confirmed: boolean }>;
+  async sendAndConfirm(
+    input: VersionedTransaction | readonly TransactionInstruction[],
+    extraSigners: readonly Signer[] = [],
   ): Promise<{ signature: string; confirmed: boolean }> {
     const keypair = this.signer();
-    const latest = await this.call('getLatestBlockhash', [{ commitment: 'confirmed' }]);
-    const value = (latest as { value?: { blockhash?: unknown; lastValidBlockHeight?: unknown } }).value;
-    if (typeof value?.blockhash !== 'string' || typeof value.lastValidBlockHeight !== 'number') {
-      throw new ChainError('getLatestBlockhash answered no blockhash.', 'getLatestBlockhash');
-    }
+    const value = await this.latestBlockhash();
 
-    const message = new TransactionMessage({
-      payerKey: keypair.publicKey,
-      recentBlockhash: value.blockhash,
-      instructions: [...instructions],
-    }).compileToV0Message();
-    const transaction = new VersionedTransaction(message);
-    transaction.sign([keypair, ...extraSigners]);
+    let transaction: VersionedTransaction;
+    if (input instanceof VersionedTransaction) {
+      // A transaction the Raydium SDK built: give it this run's blockhash and
+      // sign it again, so no signer of a replaced blockhash is sent.
+      transaction = input;
+      transaction.message.recentBlockhash = value.blockhash;
+      transaction.signatures = new Array<Uint8Array>(
+        transaction.message.header.numRequiredSignatures,
+      ).fill(new Uint8Array(64));
+      transaction.sign([keypair, ...extraSigners]);
+    } else {
+      const message = new TransactionMessage({
+        payerKey: keypair.publicKey,
+        recentBlockhash: value.blockhash,
+        instructions: [...input],
+      }).compileToV0Message();
+      transaction = new VersionedTransaction(message);
+      transaction.sign([keypair, ...extraSigners]);
+    }
 
     // The lock check of 13.7.2, right before the send: a run that lost its lock
     // sends nothing more. The check throws the "Lock lost" stop of 13.7.6.
@@ -359,6 +507,16 @@ export class RpcChain implements Chain {
 
     const confirmed = await this.waitForSignature(signature, BigInt(value.lastValidBlockHeight));
     return { signature, confirmed };
+  }
+
+  /** The latest blockhash and the last valid block height of the `--rpc` address. */
+  private async latestBlockhash(): Promise<{ blockhash: string; lastValidBlockHeight: number }> {
+    const latest = await this.call('getLatestBlockhash', [{ commitment: 'confirmed' }]);
+    const value = (latest as { value?: { blockhash?: unknown; lastValidBlockHeight?: unknown } }).value;
+    if (typeof value?.blockhash !== 'string' || typeof value.lastValidBlockHeight !== 'number') {
+      throw new ChainError('getLatestBlockhash answered no blockhash.', 'getLatestBlockhash');
+    }
+    return { blockhash: value.blockhash, lastValidBlockHeight: value.lastValidBlockHeight };
   }
 
   /** Polls the signature until it is confirmed or its blockhash is too old (13.7.3). */
@@ -556,6 +714,20 @@ function logsOf(error: { readonly data?: { readonly logs?: unknown } }): string[
     return [];
   }
   return logs.filter((line): line is string => typeof line === 'string');
+}
+
+/**
+ * Turns an error of the Raydium SDK into a chain error of the step.
+ *
+ * A planned stop (a lost lock) and a chain error keep their own message; the
+ * other errors of the SDK become a chain error, so the run gives the "chain
+ * call failed" message that names the step (13.7.6).
+ */
+function asPoolError(error: unknown, method: string): unknown {
+  if (error instanceof Stop || error instanceof ChainError) {
+    return error;
+  }
+  return new ChainError(`The Raydium SDK failed: ${messageOf(error)}`, method);
 }
 
 function messageOf(error: unknown): string {

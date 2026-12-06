@@ -31,9 +31,17 @@ This version of the tool makes the test tokens of a set:
   supply changes;
 * after making a metadata account, it reads the symbol back by the rule of
   `architecture.md` 6.2. If the symbol does not come back, it stops and makes
-  no more tokens (PD-13).
+  no more tokens (PD-13);
+* it makes the three Raydium test pools with about 1,000,000 of each token at
+  price 1: pool 1 on Raydium AMM v4 with its own OpenBook market, pool 2 on
+  Raydium CPMM (`AmmConfig` index 0), and pool 4 on Raydium CLMM (`AmmConfig`
+  index 0) with its position (ticks -1,200 to 1,200). It skips a pool that
+  exists, makes the missing position of an existing CLMM pool, and never
+  refills a pool (PD-38). A CPMM pool account is a PDA, so a run that stopped
+  before it saved the record finds the pool on devnet and records it.
 
-The pools and the stock come in later tasks of the same feature.
+The Orca and Meteora pools (3 and 5), and the stock, come in later tasks of the
+same feature.
 
 ## What the machine needs
 

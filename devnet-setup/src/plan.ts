@@ -40,6 +40,12 @@ export interface PoolPlan {
   readonly accounts: readonly PoolAccountName[];
 }
 
+/** The liquidity of each pool: about 1,000,000 of both tokens, in base units (13.7.4). */
+export const POOL_LIQUIDITY_BASE_UNITS = 1_000_000_000_000n;
+
+/** The position ticks of the Raydium CLMM pool 4 (13.7.4). */
+export const CLMM_POSITION_TICKS = { lower: -1_200, upper: 1_200 } as const;
+
 /** The five test pools, in one chain TST1–TST2–…–TST6 (13.7.4). */
 export const POOL_PLANS: readonly PoolPlan[] = [
   { number: 1, dex: 'Raydium AMM v4', symbols: ['TST1', 'TST2'], accounts: ['market'] },
