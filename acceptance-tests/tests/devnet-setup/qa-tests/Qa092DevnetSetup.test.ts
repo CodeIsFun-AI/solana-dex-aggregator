@@ -442,19 +442,19 @@ test('Q-092-8 technical: a lock older than 30 minutes is taken over', async () =
   expect(existsSync(lockPath), 'the run that took the lock over must free it when it ends').toBe(false)
 }, 120_000)
 
-test('Q-092-9 technical: a lock younger than 30 minutes is held', async () => {
+test('Q-092-9 technical, 13.7.2: a lock renewed 4 minutes ago is held', async () => {
   const { folder } = await firstRun()
   const lockPath = join(folder, 'run.lock')
   writeFileSync(
     lockPath,
-    `${JSON.stringify({ startedAt: new Date(Date.now() - 29 * 60 * 1000).toISOString() })}\n`,
+    `${JSON.stringify({ startedAt: new Date(Date.now() - 4 * 60 * 1000).toISOString() })}\n`,
     { mode: 0o600 },
   )
 
   const devnet = await startFakeDevnet(0)
   const run = await runTool(folder, ['--rpc', devnet.url])
 
-  expect(run.code, `a lock younger than 30 minutes must stop the run:\n${run.output}`).toBe(1)
+  expect(run.code, `a lock within 5 minutes must stop the run:\n${run.output}`).toBe(1)
   expect(run.stderr).toMatch(/Another setup run is working/i)
   expect(devnet.calls).toEqual([])
 }, 120_000)
