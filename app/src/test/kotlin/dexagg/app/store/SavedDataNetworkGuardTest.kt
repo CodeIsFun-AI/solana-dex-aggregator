@@ -144,6 +144,103 @@ class SavedDataNetworkGuardTest {
         assertNull(store.getState(IndexStateKeys.NETWORK))
     }
 
+    @Test
+    fun `SOLANADEXA-17 AC 4 an empty saved value stops on both networks with the unknown message and changes nothing`() {
+        for (network in listOf(Network.MAINNET, Network.DEVNET)) {
+            val store = InMemoryIndexStore()
+            store.savePools(listOf(pool(1)))
+            store.setState(IndexStateKeys.NETWORK, "")
+            val before = loaded(store)
+
+            val failure = assertFailsWith<SavedDataNetworkException> { guard(store).check(network) }
+
+            assertUnknownMessage(failure, network.name.lowercase(), savedText = "")
+            assertEquals("", store.getState(IndexStateKeys.NETWORK), "the saved key keeps its value")
+            assertEquals(before, loaded(store), "the saved pools do not change")
+        }
+    }
+
+    @Test
+    fun `SOLANADEXA-17 AC 4 an unknown saved text stops on both networks and the message never shows it`() {
+        for (network in listOf(Network.MAINNET, Network.DEVNET)) {
+            val store = InMemoryIndexStore()
+            store.savePools(listOf(pool(1)))
+            store.setState(IndexStateKeys.NETWORK, "hand-edit-7f3c")
+            val before = loaded(store)
+
+            val failure = assertFailsWith<SavedDataNetworkException> { guard(store).check(network) }
+
+            assertUnknownMessage(failure, network.name.lowercase(), savedText = "hand-edit-7f3c")
+            assertEquals("hand-edit-7f3c", store.getState(IndexStateKeys.NETWORK), "the saved key keeps its value")
+            assertEquals(before, loaded(store), "the saved pools do not change")
+        }
+    }
+
+    @Test
+    fun `13_6 a value of only spaces, or a network with a space around it, is unknown`() {
+        for (savedValue in listOf(" ", "   ", " devnet", "devnet ", " mainnet ")) {
+            for (network in listOf(Network.MAINNET, Network.DEVNET)) {
+                val store = InMemoryIndexStore()
+                store.setState(IndexStateKeys.NETWORK, savedValue)
+
+                val failure = assertFailsWith<SavedDataNetworkException> { guard(store).check(network) }
+
+                // A value of only spaces cannot be searched for in a message that holds spaces, so no text check.
+                assertUnknownMessage(failure, network.name.lowercase(), savedText = null)
+                assertEquals(savedValue, store.getState(IndexStateKeys.NETWORK), "the saved key keeps its value")
+            }
+        }
+    }
+
+    @Test
+    fun `13_6 letter case does not count, and the other-value message names the network in lower case`() {
+        val sameValue = InMemoryIndexStore().apply { setState(IndexStateKeys.NETWORK, "DEVNET") }
+        guard(sameValue).check(Network.DEVNET)
+        assertEquals("DEVNET", sameValue.getState(IndexStateKeys.NETWORK), "a start that goes on writes nothing")
+
+        val otherValue = InMemoryIndexStore().apply { setState(IndexStateKeys.NETWORK, "DEVNET") }
+        val failure = assertFailsWith<SavedDataNetworkException> { guard(otherValue).check(Network.MAINNET) }
+
+        val text = failure.description + " " + failure.action
+        assertTrue("The saved data belongs to devnet, but dexagg.network is mainnet." in text, text)
+        assertFalse("DEVNET" in text, "the message names the saved network in lower case")
+        assertEquals("DEVNET", otherValue.getState(IndexStateKeys.NETWORK), "the saved key keeps its value")
+    }
+
+    @Test
+    fun `SOLANADEXA-17 AC 4 the unknown message follows 3_2 and does not change a state key saved data`() {
+        val store = InMemoryIndexStore()
+        store.setState(IndexStateKeys.LAST_DISCOVERY_AT, "2026-11-01T00:00:00Z")
+        store.setState(IndexStateKeys.NETWORK, "line one\nline two")
+
+        val failure = assertFailsWith<SavedDataNetworkException> { guard(store).check(Network.MAINNET) }
+
+        assertUnknownMessage(failure, "mainnet", savedText = "line one\nline two")
+        assertEquals("2026-11-01T00:00:00Z", store.getState(IndexStateKeys.LAST_DISCOVERY_AT))
+        assertEquals("line one\nline two", store.getState(IndexStateKeys.NETWORK))
+    }
+
+    /** Every part of the 13.6 content list for an unknown value, and a plain message (3.2). */
+    private fun assertUnknownMessage(
+        failure: SavedDataNetworkException,
+        chosenNetwork: String,
+        savedText: String?,
+    ) {
+        val text = failure.description + " " + failure.action
+        assertTrue("The saved network value is not mainnet or devnet" in failure.description, text)
+        assertTrue("cannot tell which network the saved data belongs to" in failure.description, text)
+        assertTrue("dexagg.network is $chosenNetwork" in failure.description, text)
+        assertTrue("Each network needs its own database" in failure.description, text)
+        assertTrue("dexagg.network" in text, text)
+        assertTrue("spring.datasource.url" in text, text)
+        assertTrue("the key network of the table dexagg.index_state" in text, text)
+        assertTrue("must hold mainnet or devnet" in text, text)
+        assertPlain(text)
+        if (!savedText.isNullOrBlank()) {
+            assertFalse(savedText in text, "the message never shows the saved text")
+        }
+    }
+
     private fun loaded(store: InMemoryIndexStore): List<StoredPool> =
         mutableListOf<StoredPool>().also { list -> store.loadPools { list += it } }
 }
