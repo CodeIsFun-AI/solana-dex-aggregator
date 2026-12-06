@@ -403,6 +403,141 @@ describe('the whole file is checked before any set is chosen or saved (13.7.5)',
   });
 });
 
+describe('the largest set number (13.7.5, Review finding R1-1 of SOLANADEXA-122)', () => {
+  /** 9,007,199,254,740,991, the largest set number. */
+  const LARGEST = Number.MAX_SAFE_INTEGER;
+
+  /** Writes a file and returns its bytes, for the "unchanged" checks. */
+  function writeFile(folder: string, value: unknown): Buffer {
+    const filePath = path.join(folder, 'sets.json');
+    writeFileSync(filePath, `${JSON.stringify(value, null, 2)}\n`);
+    return readFileSync(filePath);
+  }
+
+  const tooLarge = [
+    { name: '9007199254740992', number: 9_007_199_254_740_992 },
+    { name: '1e300 (the Reviewer probe)', number: 1e300 },
+  ];
+
+  for (const probe of tooLarge) {
+    it(`stops a plain run with Result file not valid for a set number of ${probe.name}`, async () => {
+      const folder = await folderWithKey();
+      const set = { ...completeSet(1), number: probe.number };
+      const before = writeFile(folder, { version: 1, sets: [set] });
+      const chain = new FakeChain();
+
+      const run = await runTool(folderEnv(folder), [], chain);
+
+      expect(run.code).toBe(1);
+      expect(run.err).toContain('Result file not valid');
+      expect(run.err).toContain(`set ${probe.number}`);
+      expect(run.err).toContain('"number"');
+      expect(chain.calls).toEqual([]);
+      expect(readFileSync(path.join(folder, 'sets.json'))).toEqual(before);
+    });
+
+    it(`chooses and saves no set for --new-set when the set number is ${probe.name}`, async () => {
+      const folder = await folderWithKey();
+      const set = { ...completeSet(1), number: probe.number };
+      const before = writeFile(folder, { version: 1, sets: [set] });
+      const chain = new FakeChain();
+
+      const run = await runTool(folderEnv(folder), ['--new-set'], chain);
+
+      expect(run.code).toBe(1);
+      expect(run.err).toContain('Result file not valid');
+      expect(chain.calls).toEqual([]);
+      expect(readFileSync(path.join(folder, 'sets.json'))).toEqual(before);
+    });
+  }
+
+  it('reads a file with set 1 and the largest set number, and works on the set of --set', async () => {
+    const folder = await folderWithKey();
+    const address = keyAddress(folder);
+    const first = completeSet(1);
+    const largest = completeSet(LARGEST);
+    writeResultFile(path.join(folder, 'sets.json'), resultFileOf([first, largest]));
+    const chain = new FakeChain();
+    putSetOnChain(chain, first, address);
+    putSetOnChain(chain, largest, address);
+    chain.balances.set(address, 10n * LAMPORTS_PER_SOL);
+
+    const run = await runTool(folderEnv(folder), ['--set', String(LARGEST)], chain);
+
+    expect(run.err).not.toContain('Result file not valid');
+    expect(run.code).toBe(0);
+    // It works on the largest set, not on set 1.
+    expect(run.out).toContain(`Set ${LARGEST} is complete.`);
+    expect(run.out).not.toContain('Set 1 is complete.');
+  });
+
+  it('stops --new-set when the highest set number is the largest, with no chain call and the file unchanged', async () => {
+    const folder = await folderWithKey();
+    const largest = completeSet(LARGEST);
+    const before = writeFile(folder, { version: 1, sets: [largest] });
+    const chain = new FakeChain();
+
+    const run = await runTool(folderEnv(folder), ['--new-set'], chain);
+
+    expect(run.code).toBe(1);
+    expect(run.err).toContain('--new-set');
+    expect(run.err).toContain(String(LARGEST));
+    expect(run.err).toContain('still works on an existing set');
+    // No chain call, and no set chosen or saved.
+    expect(chain.calls).toEqual([]);
+    expect(readFileSync(path.join(folder, 'sets.json'))).toEqual(before);
+  });
+
+  it('makes the largest set number from one below it, and a later run reads the file the tool wrote', async () => {
+    const folder = await folderWithKey();
+    const address = keyAddress(folder);
+    writeResultFile(path.join(folder, 'sets.json'), resultFileOf([completeSet(LARGEST - 1)]));
+    const chain = new FakeChain();
+    chain.balances.set(address, 10n * LAMPORTS_PER_SOL);
+
+    const made = await runTool(folderEnv(folder), ['--new-set'], chain);
+
+    expect(made.code).toBe(0);
+    expect(made.out).toContain(`Set ${LARGEST}:`);
+    const result = readResultFile(path.join(folder, 'sets.json'));
+    expect(result.sets.map((set) => set.number)).toEqual([LARGEST - 1, LARGEST]);
+    expect(result.sets[1]?.tokens).toHaveLength(6);
+
+    // A later run reads the file the tool wrote, with no "Result file not valid" stop.
+    const later = await runTool(folderEnv(folder), ['--set', String(LARGEST)], chain);
+    expect(later.err).not.toContain('Result file not valid');
+    expect(later.code).toBe(0);
+    expect(later.out).toContain(`Set ${LARGEST}:`);
+  });
+
+  it('still makes set 1 with --new-set when the file has no set', async () => {
+    const folder = await folderWithKey();
+    const address = keyAddress(folder);
+    const chain = new FakeChain();
+    chain.balances.set(address, 10n * LAMPORTS_PER_SOL);
+
+    const run = await runTool(folderEnv(folder), ['--new-set'], chain);
+
+    expect(run.code).toBe(0);
+    expect(run.out).toContain('Set 1:');
+    expect(readResultFile(path.join(folder, 'sets.json')).sets[0]?.number).toBe(1);
+  });
+
+  it('still makes set 3 with --new-set after sets 1 and 2', async () => {
+    const folder = await folderWithKey();
+    const address = keyAddress(folder);
+    writeResultFile(path.join(folder, 'sets.json'), resultFileOf([completeSet(1), completeSet(2)]));
+    const chain = new FakeChain();
+    chain.balances.set(address, 10n * LAMPORTS_PER_SOL);
+
+    const run = await runTool(folderEnv(folder), ['--new-set'], chain);
+
+    expect(run.code).toBe(0);
+    expect(run.out).toContain('Set 3:');
+    expect(readResultFile(path.join(folder, 'sets.json')).sets.map((set) => set.number)).toEqual([1, 2, 3]);
+  });
+});
+
 describe('the token step (SOLANADEXA-17 AC 6, AC 7, AC 9, AC 11)', () => {
   it('skips the tokens that exist and makes only the missing ones (AC 7)', async () => {
     const folder = await folderWithKey();

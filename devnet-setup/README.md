@@ -105,6 +105,7 @@ folder, so `DEXAGG_DEVNET_HOME` is not needed.
 | Another run holds the lock                | The lock file path, the lock time, and that a lock is taken over when it was not renewed for 5 minutes. |
 | The run lost its lock                     | The lock file path, that another run took it over or the file is gone, that this run stopped and saved nothing more, and to run again after the other run ends. |
 | Result file not valid                     | The file path; the first wrong place (the set, the record, and the field) and the rule it breaks, or that the file is not JSON; that the run made nothing and did not change the file; to fix it or put back a good copy, because a run without the file makes a new set 1 with new addresses. |
+| No set number left for `--new-set`        | The highest set number, that it is the largest set number, that `--set <n>` still works on an existing set, and that the run made nothing and did not change the file. |
 | A saved account is gone                   | The set number, the account, and that a new set is needed (`--new-set`).                              |
 | A chain call failed after every try       | The step that failed, and that a later run goes on from there.                                        |
 | End of a run on a complete set            | The set, the anchor token and its mint, every token and pool, the stock, the result file, and the anchor setting of `application-devnet.yml`. |
