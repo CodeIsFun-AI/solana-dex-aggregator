@@ -12,6 +12,7 @@ import {
   listMissing,
   readResultFile,
   savedAccounts,
+  useSaveCheck,
   writeResultFile,
   type ResultFileWriter,
 } from '../src/result-file.js';
@@ -54,6 +55,25 @@ describe('the result file (13.7.5)', () => {
 
     expect(readResultFile(filePath)).toEqual(result);
     expect(existsSync(`${filePath}.tmp`)).toBe(false);
+  });
+
+  it('checks the lock of the run before it saves, and saves nothing when the lock is lost (13.7.2)', () => {
+    const folder = newFolder();
+    const filePath = path.join(folder, 'sets.json');
+    const saved = resultFileOf([completeSet(1)]);
+    writeResultFile(filePath, saved);
+    const savedText = readFileSync(filePath, 'utf8');
+
+    const lost = (): void => {
+      throw new Stop('This setup run lost its lock.');
+    };
+    useSaveCheck(filePath, lost);
+    try {
+      expect(() => writeResultFile(filePath, resultFileOf([completeSet(1), completeSet(2)]))).toThrow(/lost its lock/);
+      expect(readFileSync(filePath, 'utf8')).toBe(savedText);
+    } finally {
+      useSaveCheck(filePath, null);
+    }
   });
 
   it('never leaves a broken result file when a write crashes', () => {

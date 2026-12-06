@@ -29,7 +29,7 @@ const SCENARIOS: Array<[string, string]> = [
   ['Q-092-6', 'technical: the secret key is never printed, on the first run and on a later run'],
   ['Q-092-7', 'technical: a second run while the lock is held stops and names the lock file'],
   ['Q-092-8', 'technical: a lock older than 30 minutes is taken over'],
-  ['Q-092-9', 'technical: a lock younger than 30 minutes is held'],
+  ['Q-092-9', 'technical, 13.7.2: a lock renewed 4 minutes ago is held'],
   ['Q-092-10', 'technical: a crash in the new-file write keeps the old result file whole'],
   ['Q-092-11', 'technical: a crash at the rename keeps the old result file whole'],
   ['Q-092-12', 'technical, 13.7.1: a wrong option or value stops before any chain call and names the option'],
