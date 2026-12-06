@@ -86,6 +86,8 @@ const WRONG_CASES: readonly WrongCase[] = [
 
   { name: 'the set number is 0', change: (file) => { file.sets[0].number = 0; }, where: 'set record 1', field: 'number' },
   { name: 'the set number is 1.5', change: (file) => { file.sets[0].number = 1.5; }, where: 'set record 1', field: 'number' },
+  { name: 'the set number is 9007199254740992', change: (file) => { file.sets[0].number = 9007199254740992; }, where: 'set 9007199254740992', field: 'number' },
+  { name: 'the set number is 1e300 (the Reviewer probe)', change: (file) => { file.sets[0].number = 1e300; }, where: 'set 1e+300', field: 'number' },
   { name: 'the set number is a text', change: (file) => { file.sets[0].number = '1'; }, where: 'set record 1', field: 'number' },
   { name: 'the set number is missing', change: (file) => { delete file.sets[0].number; }, where: 'set record 1', field: 'number' },
   {
@@ -264,6 +266,10 @@ describe('every file the tool writes passes the check', () => {
       result: resultFileOf([{ ...completeSet(1), stock: [stockRecord(), { ...stockRecord(), wallet: ADDRESS.token2 }] }]),
     },
     { name: 'a file with several sets', result: resultFileOf([completeSet(1), newSet(2, FIXED_NOW)]) },
+    {
+      name: 'a file with set 1 and the largest set number',
+      result: resultFileOf([completeSet(1), completeSet(Number.MAX_SAFE_INTEGER)]),
+    },
   ];
 
   for (const file of files) {

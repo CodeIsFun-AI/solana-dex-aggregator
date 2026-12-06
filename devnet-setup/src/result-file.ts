@@ -28,6 +28,13 @@ import type { Chain } from './chain.js';
 /** The version of the file layout. */
 export const RESULT_FILE_VERSION = 1;
 
+/**
+ * The largest set number (13.7.5): `Number.MAX_SAFE_INTEGER`. Up to it the tool
+ * counts every whole number exactly; above it one more than a number can give
+ * the same number again.
+ */
+export const MAX_SET_NUMBER = Number.MAX_SAFE_INTEGER;
+
 /** One test token of a set (13.7.5). */
 export interface TokenRecord {
   readonly symbol: TestTokenSymbol;
@@ -193,9 +200,14 @@ export function writeResultFile(filePath: string, result: ResultFile, writer: Re
   }
 }
 
+/** The highest set number in the file, or 0 when the file has no set. */
+export function highestSetNumber(result: ResultFile): number {
+  return result.sets.reduce((highest, set) => Math.max(highest, set.number), 0);
+}
+
 /** The next set number: one above the highest set in the file. */
 export function nextSetNumber(result: ResultFile): number {
-  return result.sets.reduce((highest, set) => Math.max(highest, set.number), 0) + 1;
+  return highestSetNumber(result) + 1;
 }
 
 /**
@@ -241,10 +253,23 @@ export interface ChosenSet {
 /**
  * Chooses the set of a run (13.7.1, 13.7.5).
  *
- * @throws {Stop} `--set` names a set that does not exist.
+ * @throws {Stop} `--set` names a set that does not exist, or `--new-set` has no
+ * set number left because the highest set number is the largest.
  */
 export function chooseSet(result: ResultFile, options: { set: number | null; newSet: boolean }, now: number): ChosenSet {
   if (options.newSet) {
+    const highest = highestSetNumber(result);
+    if (highest >= MAX_SET_NUMBER) {
+      // This is a wrong option (13.7.1): no set number is left, so the run
+      // stops before it adds or saves a set and before any chain call.
+      throw new Stop(
+        [
+          `Option "--new-set": no set number is left, because the highest set number is ${highest}, the largest set number.`,
+          'The option "--set <n>" still works on an existing set.',
+          'This run made nothing and did not change the result file.',
+        ].join('\n'),
+      );
+    }
     const set = newSet(nextSetNumber(result), now);
     result.sets.push(set);
     return { set, created: true };
@@ -477,8 +502,12 @@ function checkSet(value: unknown, index: number): SetRecord {
   checkFields(value, label, SET_FIELDS);
 
   const number = value['number'];
-  if (typeof number !== 'number' || !Number.isInteger(number) || number < 1) {
-    throw new WrongPlace(label, 'number', 'must be a whole number, 1 or more.');
+  if (typeof number !== 'number' || !Number.isInteger(number) || number < 1 || number > MAX_SET_NUMBER) {
+    throw new WrongPlace(
+      label,
+      'number',
+      `must be a whole number from 1 to ${MAX_SET_NUMBER}, the largest set number.`,
+    );
   }
 
   const madeAt = value['madeAt'];

@@ -10,6 +10,7 @@ import {
   costOf,
   emptyResultFile,
   listMissing,
+  newSet,
   readResultFile,
   savedAccounts,
   useSaveCheck,
@@ -161,6 +162,35 @@ describe('choosing the set (13.7.1, 13.7.5)', () => {
     const result = resultFileOf([completeSet(1)]);
     expect(() => chooseSet(result, { set: 3, newSet: false }, FIXED_NOW)).toThrow(/--set 3/);
     expect(() => chooseSet(emptyResultFile(), { set: 1, newSet: false }, FIXED_NOW)).toThrow(/no set yet/);
+  });
+
+  it('makes the next set below the largest set number as before', () => {
+    const empty = emptyResultFile();
+    expect(chooseSet(empty, { set: null, newSet: true }, FIXED_NOW).set.number).toBe(1);
+
+    const several = resultFileOf([completeSet(1), completeSet(2)]);
+    expect(chooseSet(several, { set: null, newSet: true }, FIXED_NOW).set.number).toBe(3);
+  });
+
+  it('makes the largest set number from one below it', () => {
+    const result = resultFileOf([newSet(Number.MAX_SAFE_INTEGER - 1, FIXED_NOW)]);
+
+    const chosen = chooseSet(result, { set: null, newSet: true }, FIXED_NOW);
+
+    expect(chosen.created).toBe(true);
+    expect(chosen.set.number).toBe(Number.MAX_SAFE_INTEGER);
+    expect(result.sets).toHaveLength(2);
+  });
+
+  it('stops --new-set when the highest set number is the largest, and adds no set', () => {
+    const largest = completeSet(Number.MAX_SAFE_INTEGER);
+    const result = resultFileOf([largest]);
+
+    expect(() => chooseSet(result, { set: null, newSet: true }, FIXED_NOW)).toThrow(/--new-set/);
+    expect(() => chooseSet(result, { set: null, newSet: true }, FIXED_NOW)).toThrow(/9007199254740991/);
+    expect(() => chooseSet(result, { set: null, newSet: true }, FIXED_NOW)).toThrow(/still works on an existing set/);
+    // No set was added.
+    expect(result.sets).toEqual([largest]);
   });
 });
 
