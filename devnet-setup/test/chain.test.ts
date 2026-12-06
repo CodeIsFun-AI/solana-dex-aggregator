@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { Keypair, SystemProgram, TransactionMessage, VersionedTransaction } from '@solana/web3.js';
+
 import { ChainError } from '../src/errors.js';
 import { RETRY_DELAYS_MS, RpcChain, isInsufficientSolError } from '../src/chain.js';
 import { makeKey, type SetupKey } from '../src/key.js';
@@ -451,5 +453,68 @@ describe('finding too little SOL (13.7.6)', () => {
 
     expect(error).toBeInstanceOf(ChainError);
     expect((error as ChainError).insufficientSol).toBe(false);
+  });
+});
+
+describe('the lock check on the send path of a pool transaction (SOLANADEXA-95)', () => {
+  /** A transaction of the shape the Orca SDK builds, for the send path. */
+  function preparedTransaction(key: SetupKey): VersionedTransaction {
+    const payer = Keypair.fromSecretKey(key.secretKey);
+    const message = new TransactionMessage({
+      payerKey: payer.publicKey,
+      recentBlockhash: '11111111111111111111111111111111',
+      instructions: [],
+    }).compileToV0Message();
+    return new VersionedTransaction(message);
+  }
+
+  it('sends an SDK-built pool transaction through the one send function, after the lock check', async () => {
+    const key = makeKey();
+    const events: string[] = [];
+    const { chain } = chainWith((call) => {
+      events.push(methodOf(call));
+      return sendAnswer(call);
+    }, { key, lockCheck: () => events.push('lock check') });
+
+    const sent = await chain.sendAndConfirm(preparedTransaction(key), []);
+
+    expect(sent.signature).toBe('5'.repeat(88));
+    const sendAt = events.indexOf('sendTransaction');
+    expect(sendAt).toBeGreaterThan(0);
+    expect(events[sendAt - 1]).toBe('lock check');
+  });
+
+  it('sends no Orca pool transaction when the lock check fails before it', async () => {
+    const key = makeKey();
+    const { chain, calls } = chainWith(sendAnswer, {
+      key,
+      lockCheck: () => {
+        throw new LockLostError('/tmp/dexagg-devnet/run.lock');
+      },
+    });
+
+    await expect(chain.sendAndConfirm(preparedTransaction(key), [])).rejects.toBeInstanceOf(LockLostError);
+
+    expect(calls.map(methodOf)).not.toContain('sendTransaction');
+  });
+
+  it('sends no Meteora pool transaction when the lock check fails before it', async () => {
+    const key = makeKey();
+    const payer = Keypair.fromSecretKey(key.secretKey);
+    const instruction = SystemProgram.transfer({
+      fromPubkey: payer.publicKey,
+      toPubkey: payer.publicKey,
+      lamports: 1,
+    });
+    const { chain, calls } = chainWith(sendAnswer, {
+      key,
+      lockCheck: () => {
+        throw new LockLostError('/tmp/dexagg-devnet/run.lock');
+      },
+    });
+
+    await expect(chain.sendAndConfirm([instruction], [])).rejects.toBeInstanceOf(LockLostError);
+
+    expect(calls.map(methodOf)).not.toContain('sendTransaction');
   });
 });

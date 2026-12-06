@@ -9,7 +9,7 @@ import path from 'node:path';
 import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from '@solana/spl-token';
 import { Keypair, PublicKey } from '@solana/web3.js';
 
-import { isInsufficientSolError, type Chain, type MintInfo } from '../src/chain.js';
+import { isInsufficientSolError, type Chain, type MadePool, type MadePoolAccount, type MintInfo, type PoolToken } from '../src/chain.js';
 import { ChainError } from '../src/errors.js';
 import { TEST_TOKEN_DECIMALS, TEST_TOKEN_SUPPLY } from '../src/plan.js';
 import {
@@ -160,6 +160,42 @@ export class FakeChain implements Chain {
       current.supply += amount;
     }
     this.calls.push(`mintSupply ${mint} ${amount.toString()}`);
+  }
+
+  async createOrcaPool(_tokens: readonly [PoolToken, PoolToken]): Promise<MadePool> {
+    await this.hit('createOrcaPool');
+    this.owners.set(ADDRESS.pool3, DEVNET_DEX_PROGRAMS['Orca Whirlpools']);
+    this.calls.push(`createOrcaPool ${ADDRESS.pool3}`);
+    return { address: ADDRESS.pool3, accounts: [] };
+  }
+
+  async openOrcaPosition(poolAddress: string): Promise<MadePoolAccount> {
+    await this.hit('openOrcaPosition');
+    this.owners.set(ADDRESS.position2, DEVNET_DEX_PROGRAMS['Orca Whirlpools']);
+    this.calls.push(`openOrcaPosition ${poolAddress} ${ADDRESS.position2}`);
+    return {
+      name: 'position',
+      address: ADDRESS.position2,
+      program: DEVNET_DEX_PROGRAMS['Orca Whirlpools'],
+    };
+  }
+
+  async createMeteoraPool(_tokens: readonly [PoolToken, PoolToken]): Promise<MadePool> {
+    await this.hit('createMeteoraPool');
+    this.owners.set(ADDRESS.pool5, DEVNET_DEX_PROGRAMS['Meteora DLMM']);
+    this.calls.push(`createMeteoraPool ${ADDRESS.pool5}`);
+    return { address: ADDRESS.pool5, accounts: [] };
+  }
+
+  async openMeteoraPosition(poolAddress: string): Promise<MadePoolAccount> {
+    await this.hit('openMeteoraPosition');
+    this.owners.set(ADDRESS.position3, DEVNET_DEX_PROGRAMS['Meteora DLMM']);
+    this.calls.push(`openMeteoraPosition ${poolAddress} ${ADDRESS.position3}`);
+    return {
+      name: 'position',
+      address: ADDRESS.position3,
+      program: DEVNET_DEX_PROGRAMS['Meteora DLMM'],
+    };
   }
 
   /** The n-th call of a method, so a test can make one of them fail. */

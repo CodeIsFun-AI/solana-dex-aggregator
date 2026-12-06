@@ -10,7 +10,8 @@ key.
 
 ## What the tool does now
 
-This version of the tool makes the test tokens of a set:
+This version of the tool makes the test tokens of a set and the Orca and
+Meteora test pools:
 
 * it makes the key at its first run, prints the key's public address and the
   next steps, and stops;
@@ -31,9 +32,16 @@ This version of the tool makes the test tokens of a set:
   supply changes;
 * after making a metadata account, it reads the symbol back by the rule of
   `architecture.md` 6.2. If the symbol does not come back, it stops and makes
-  no more tokens (PD-13).
+  no more tokens (PD-13);
+* it makes the Orca and Meteora test pools with about 1,000,000 of each token
+  at price 1: pool 3 on Orca Whirlpools (the devnet `WhirlpoolsConfig`, tick
+  spacing 64, with its tick arrays and a position from tick -5,632 to 5,632),
+  and pool 5 on Meteora DLMM (the devnet preset of bin step 10 and a 10 % fee,
+  with a position over bins -30 to 30 around bin 0, spot shape). It skips a
+  pool that exists, makes the missing position of an existing pool, and never
+  refills a pool (PD-38).
 
-The pools and the stock come in later tasks of the same feature.
+The Raydium pools and the stock come in later tasks of the same feature.
 
 ## What the machine needs
 

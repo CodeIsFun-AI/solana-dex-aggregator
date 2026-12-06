@@ -220,6 +220,29 @@ export function withTokenRecord(result: ResultFile, setNumber: number, record: T
   };
 }
 
+/**
+ * A copy of the result file with one pool record added or replaced (13.7.5).
+ * A run saves the record after each part of the pool that made something, so a
+ * missing position of an existing pool is added to its own record.
+ */
+export function withPoolRecord(result: ResultFile, setNumber: number, record: PoolRecord): ResultFile {
+  return {
+    version: result.version,
+    sets: result.sets.map((set) => {
+      if (set.number !== setNumber) {
+        return set;
+      }
+      const exists = set.pools.some((pool) => pool.number === record.number);
+      return {
+        ...set,
+        pools: exists
+          ? set.pools.map((pool) => (pool.number === record.number ? record : pool))
+          : [...set.pools, record],
+      };
+    }),
+  };
+}
+
 /** A new, empty set. */
 export function newSet(number: number, now: number): SetRecord {
   return {
@@ -331,7 +354,7 @@ function hasToken(set: SetRecord, symbol: TestTokenSymbol): boolean {
 }
 
 /** True when the set holds a complete pool record for the pool number (13.7.5). */
-function hasPool(set: SetRecord, number: number): boolean {
+export function hasPool(set: SetRecord, number: number): boolean {
   const plan = POOL_PLANS.find((candidate) => candidate.number === number);
   if (plan === undefined) {
     return false;

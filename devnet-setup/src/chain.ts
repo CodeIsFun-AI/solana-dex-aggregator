@@ -23,22 +23,58 @@ import {
   getAssociatedTokenAddressSync,
 } from '@solana/spl-token';
 import {
+  Connection,
   Keypair,
   PublicKey,
   SystemProgram,
   TransactionInstruction,
   TransactionMessage,
   VersionedTransaction,
+  type Signer,
 } from '@solana/web3.js';
 
-import { ChainError } from './errors.js';
+import { ChainError, Stop } from './errors.js';
 import type { SetupKey } from './key.js';
-import { METAPLEX_METADATA_PROGRAM, SPL_TOKEN_PROGRAM } from './programs.js';
+import { DEVNET_DEX_PROGRAMS, METAPLEX_METADATA_PROGRAM, SPL_TOKEN_PROGRAM } from './programs.js';
+import {
+  createOrcaPool as makeOrcaPool,
+  loadOrca,
+  openOrcaPosition as makeOrcaPosition,
+  orcaPoolAddresses,
+  type OrcaSender,
+} from './orca.js';
+import {
+  createMeteoraPool as makeMeteoraPool,
+  meteoraPairAddress,
+  openMeteoraPosition as makeMeteoraPosition,
+  type MeteoraSender,
+} from './meteora.js';
 
 /** The decimals and supply of a mint. */
 export interface MintInfo {
   readonly decimals: number;
   readonly supply: bigint;
+}
+
+/** One token of a pool to make. */
+export interface PoolToken {
+  readonly address: string;
+  /** The mint's decimals (6 for every test token, 13.7.4). */
+  readonly decimals: number;
+}
+
+/** One extra account made beside a pool, such as its market or its position. */
+export interface MadePoolAccount {
+  readonly name: 'market' | 'position';
+  readonly address: string;
+  /** The program that owns the account. */
+  readonly program: string;
+}
+
+/** A pool the chain made, with the extra accounts made beside it. */
+export interface MadePool {
+  readonly address: string;
+  readonly accounts: readonly MadePoolAccount[];
 }
 
 /** The chain calls and token steps the run needs. */
@@ -66,6 +102,18 @@ export interface Chain {
 
   /** Makes `owner`'s token account for the mint when it is missing, then mints `amount` base units. */
   mintSupply(mint: string, owner: string, amount: bigint): Promise<void>;
+
+  /** Makes the Orca Whirlpool of pool 3 with the devnet config and tick spacing 64 (13.7.4). */
+  createOrcaPool(tokens: readonly [PoolToken, PoolToken]): Promise<MadePool>;
+
+  /** Opens the test position of pool 3 with its tick arrays (13.7.4). */
+  openOrcaPosition(poolAddress: string): Promise<MadePoolAccount>;
+
+  /** Makes the Meteora DLMM pair of pool 5 on the devnet preset (13.7.4). */
+  createMeteoraPool(tokens: readonly [PoolToken, PoolToken]): Promise<MadePool>;
+
+  /** Opens the test position of pool 5 (bins -30 to 30, spot shape, 13.7.4). */
+  openMeteoraPosition(poolAddress: string): Promise<MadePoolAccount>;
 }
 
 /** The waits before the 2nd, 3rd, 4th, and 5th try (13.7.3). */
@@ -127,6 +175,12 @@ export class RpcChain implements Chain {
   private readonly sleep: (milliseconds: number) => Promise<void>;
   private readonly timeoutMs: number;
   private readonly lockCheck: (() => void) | null;
+  /**
+   * The web3.js connection of the Orca and Meteora SDKs, made only when a pool
+   * is made. It reads the same `--rpc` address; every transaction the SDK
+   * builds is sent through `sendAndConfirm` below.
+   */
+  private web3: Connection | null = null;
 
   constructor(url: string, deps: RpcChainDeps & { readonly key?: SetupKey } = {}) {
     this.url = url;
@@ -276,6 +330,94 @@ export class RpcChain implements Chain {
     }
   }
 
+  /** Makes the Orca Whirlpool of pool 3, unless it is already on the chain. */
+  async createOrcaPool(tokens: readonly [PoolToken, PoolToken]): Promise<MadePool> {
+    try {
+      const existing = await this.existingPool(orcaPoolAddresses(tokens), DEVNET_DEX_PROGRAMS['Orca Whirlpools']);
+      if (existing !== null) {
+        return existing;
+      }
+      return await makeOrcaPool(this.orcaClient(), tokens, this.orcaSender());
+    } catch (error) {
+      throw asPoolError(error, 'createOrcaPool');
+    }
+  }
+
+  async openOrcaPosition(poolAddress: string): Promise<MadePoolAccount> {
+    try {
+      return await makeOrcaPosition(this.orcaClient(), poolAddress, this.orcaSender());
+    } catch (error) {
+      throw asPoolError(error, 'openOrcaPosition');
+    }
+  }
+
+  /** Makes the Meteora pair of pool 5, unless it is already on the chain. */
+  async createMeteoraPool(tokens: readonly [PoolToken, PoolToken]): Promise<MadePool> {
+    try {
+      const existing = await this.existingPool(
+        [meteoraPairAddress(tokens)],
+        DEVNET_DEX_PROGRAMS['Meteora DLMM'],
+      );
+      if (existing !== null) {
+        return existing;
+      }
+      return await makeMeteoraPool(this.connection(), this.signer(), tokens, this.meteoraSender());
+    } catch (error) {
+      throw asPoolError(error, 'createMeteoraPool');
+    }
+  }
+
+  async openMeteoraPosition(poolAddress: string): Promise<MadePoolAccount> {
+    try {
+      return await makeMeteoraPosition(this.connection(), this.signer(), poolAddress, this.meteoraSender());
+    } catch (error) {
+      throw asPoolError(error, 'openMeteoraPosition');
+    }
+  }
+
+  /**
+   * An existing pool of these addresses, when its account is on devnet with
+   * the DEX's program as owner.
+   *
+   * The pool account is a PDA, so its address is known before it exists. When
+   * a run stopped after the pool transaction and before it saved the record,
+   * the next run records the pool instead of failing to make it again
+   * (13.7.5).
+   */
+  private async existingPool(addresses: readonly string[], program: string): Promise<MadePool | null> {
+    for (const address of addresses) {
+      if ((await this.getAccountOwner(address)) === program) {
+        return { address, accounts: [] };
+      }
+    }
+    return null;
+  }
+
+  /** The Orca SDK client of the run's `--rpc` address and key. */
+  private orcaClient(): ReturnType<typeof loadOrca> {
+    return loadOrca(this.connection(), this.signer());
+  }
+
+  /** The web3.js connection of the two pool SDKs, reading the `--rpc` address. */
+  private connection(): Connection {
+    this.web3 ??= new Connection(this.url, 'confirmed');
+    return this.web3;
+  }
+
+  /** Sends an Orca transaction it built through the one send function. */
+  private orcaSender(): OrcaSender {
+    return async (transaction, signers) => {
+      await this.sendAndConfirm(transaction, signers);
+    };
+  }
+
+  /** Sends a Meteora transaction it built through the one send function. */
+  private meteoraSender(): MeteoraSender {
+    return async (instructions, signers) => {
+      await this.sendAndConfirm(instructions, signers);
+    };
+  }
+
   /** The key that signs the token transactions. */
   private signer(): Keypair {
     if (this.key === null) {
@@ -318,16 +460,24 @@ export class RpcChain implements Chain {
   }
 
   /**
-   * Builds, signs, sends one transaction, and waits for its confirmation
-   * (13.7.3).
+   * Builds (or takes), signs, sends one transaction, and waits for its
+   * confirmation (13.7.3).
    *
    * This is the one function that sends a transaction, so the lock check here
-   * covers every transaction of every step, also the steps of SOLANADEXA-94 to
-   * 96 and any later transaction method (13.7.2).
+   * covers every transaction of every step, also the Orca and Meteora pool
+   * transactions of SOLANADEXA-95 and any later transaction method (13.7.2).
    */
-  private async sendAndConfirm(
+  async sendAndConfirm(
+    transaction: VersionedTransaction,
+    extraSigners?: readonly Signer[],
+  ): Promise<{ signature: string; confirmed: boolean }>;
+  async sendAndConfirm(
     instructions: readonly TransactionInstruction[],
-    extraSigners: readonly Keypair[],
+    extraSigners?: readonly Signer[],
+  ): Promise<{ signature: string; confirmed: boolean }>;
+  async sendAndConfirm(
+    input: VersionedTransaction | readonly TransactionInstruction[],
+    extraSigners: readonly Signer[] = [],
   ): Promise<{ signature: string; confirmed: boolean }> {
     const keypair = this.signer();
     const latest = await this.call('getLatestBlockhash', [{ commitment: 'confirmed' }]);
@@ -336,13 +486,25 @@ export class RpcChain implements Chain {
       throw new ChainError('getLatestBlockhash answered no blockhash.', 'getLatestBlockhash');
     }
 
-    const message = new TransactionMessage({
-      payerKey: keypair.publicKey,
-      recentBlockhash: value.blockhash,
-      instructions: [...instructions],
-    }).compileToV0Message();
-    const transaction = new VersionedTransaction(message);
-    transaction.sign([keypair, ...extraSigners]);
+    let transaction: VersionedTransaction;
+    if (input instanceof VersionedTransaction) {
+      // A transaction the Orca SDK built: give it this run's blockhash and sign
+      // it again, so a signature of a replaced blockhash is never sent.
+      transaction = input;
+      transaction.message.recentBlockhash = value.blockhash;
+      transaction.signatures = new Array<Uint8Array>(
+        transaction.message.header.numRequiredSignatures,
+      ).fill(new Uint8Array(64));
+      transaction.sign([keypair, ...extraSigners]);
+    } else {
+      const message = new TransactionMessage({
+        payerKey: keypair.publicKey,
+        recentBlockhash: value.blockhash,
+        instructions: [...input],
+      }).compileToV0Message();
+      transaction = new VersionedTransaction(message);
+      transaction.sign([keypair, ...extraSigners]);
+    }
 
     // The lock check of 13.7.2, right before the send: a run that lost its lock
     // sends nothing more. The check throws the "Lock lost" stop of 13.7.6.
@@ -556,6 +718,20 @@ function logsOf(error: { readonly data?: { readonly logs?: unknown } }): string[
     return [];
   }
   return logs.filter((line): line is string => typeof line === 'string');
+}
+
+/**
+ * Turns an error of the Orca or Meteora SDK into a chain error of the step.
+ *
+ * A planned stop (a lost lock) and a chain error keep their own message; the
+ * other errors of the SDK become a chain error, so the run gives the "chain
+ * call failed" message that names the step (13.7.6).
+ */
+function asPoolError(error: unknown, method: string): unknown {
+  if (error instanceof Stop || error instanceof ChainError) {
+    return error;
+  }
+  return new ChainError(`The DEX SDK failed: ${messageOf(error)}`, method);
 }
 
 function messageOf(error: unknown): string {
