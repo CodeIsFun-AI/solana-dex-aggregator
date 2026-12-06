@@ -22,6 +22,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.fail
+import dexagg.solana.dex.keys.Network
 
 /** Table 6.7 row plus the fixtures and the field offsets inside the slice (mint A, mint B, vault A, vault B), typed by QA. */
 private class Row(
@@ -41,15 +42,15 @@ private class Row(
 private val ROWS =
     listOf(
         // coin vault, pc vault, coin mint, pc mint
-        Row(RaydiumAmmAdapter, "Raydium AMM v4", 752, null, 336, 128, 64, 96, 0, 32, listOf("raydium-amm-sol-usdc-pool", "raydium-amm-sol-usdt-pool", "raydium-amm-ray-usdc-pool")),
+        Row(RaydiumAmmAdapter(Network.MAINNET), "Raydium AMM v4", 752, null, 336, 128, 64, 96, 0, 32, listOf("raydium-amm-sol-usdc-pool", "raydium-amm-sol-usdt-pool", "raydium-amm-ray-usdc-pool")),
         // vault 0, vault 1, LP mint, mint 0, mint 1
-        Row(RaydiumCpmmAdapter, "Raydium CPMM", 637, "f7ede3f5d7c3de46", 72, 160, 96, 128, 0, 32, listOf("raydium-cpmm-sol-ego-pool", "raydium-cpmm-sol-useless-pool")),
+        Row(RaydiumCpmmAdapter(Network.MAINNET), "Raydium CPMM", 637, "f7ede3f5d7c3de46", 72, 160, 96, 128, 0, 32, listOf("raydium-cpmm-sol-ego-pool", "raydium-cpmm-sol-useless-pool")),
         // mint 0, mint 1, vault 0, vault 1
-        Row(RaydiumClmmAdapter(), "Raydium CLMM", 1544, "f7ede3f5d7c3de46", 73, 128, 0, 32, 64, 96, listOf("raydium-clmm-sol-usdc-ts1-pool", "raydium-clmm-sol-usdc-ts10-pool")),
+        Row(RaydiumClmmAdapter(Network.MAINNET), "Raydium CLMM", 1544, "f7ede3f5d7c3de46", 73, 128, 0, 32, 64, 96, listOf("raydium-clmm-sol-usdc-ts1-pool", "raydium-clmm-sol-usdc-ts10-pool")),
         // mint A, vault A, 16 bytes skipped, mint B, vault B
-        Row(OrcaWhirlpoolsAdapter(), "Orca Whirlpools", 653, "3f95d10ce1806309", 101, 144, 0, 80, 32, 112, listOf("orca-whirlpools-sol-usdc-ts4-pool", "orca-whirlpools-adaptive-ts1-pool")),
+        Row(OrcaWhirlpoolsAdapter(Network.MAINNET), "Orca Whirlpools", 653, "3f95d10ce1806309", 101, 144, 0, 80, 32, 112, listOf("orca-whirlpools-sol-usdc-ts4-pool", "orca-whirlpools-adaptive-ts1-pool")),
         // mint X, mint Y, reserve X, reserve Y
-        Row(MeteoraDlmmAdapter(), "Meteora DLMM", 904, "210b3162b565b10d", 88, 128, 0, 32, 64, 96, listOf("meteora-dlmm-sol-usdc-bs10-pair", "meteora-dlmm-sol-usdc-bs4-pair", "meteora-dlmm-extension-bs2-pair")),
+        Row(MeteoraDlmmAdapter(Network.MAINNET), "Meteora DLMM", 904, "210b3162b565b10d", 88, 128, 0, 32, 64, 96, listOf("meteora-dlmm-sol-usdc-bs10-pair", "meteora-dlmm-sol-usdc-bs4-pair", "meteora-dlmm-extension-bs2-pair")),
     )
 
 private fun fixtureText(name: String): String =
