@@ -27,8 +27,10 @@ import {
 const LAMPORTS_PER_SOL = 1_000_000_000n;
 const NEEDED = 1_720_000_000n;
 const THRESHOLD = NEEDED + 10_000_000n;
-/** The cost of the five pools, which this task does not make yet. */
-const POOLS_NEEDED = 880_000_000n;
+/** The cost of the three Raydium pools, which are made in a later task. */
+const POOLS_NEEDED = 680_000_000n;
+/** The cost of all five pools (13.7.6), before the pool step makes any. */
+const ALL_POOLS_NEEDED = 880_000_000n;
 /** The cost of a token after its mint: the metadata and the supply. */
 const TOKEN_NEEDED = 140_000_000n;
 /** The message of the system program when the payer has too few lamports. */
@@ -117,8 +119,9 @@ describe('the run frame (13.7.5)', () => {
 
     expect(run.code).toBe(0);
     expect(run.out).toContain('Missing:');
-    // The tokens are made now, so only the pools are still missing.
-    expect(run.out).toContain('0.880000000 SOL');
+    // The tokens and the Orca and Meteora pools are made now, so only the
+    // Raydium pools are still missing.
+    expect(run.out).toContain('0.680000000 SOL');
   });
 
   it('makes the six tokens of a new set when the balance is enough (13.7.4)', async () => {
@@ -127,8 +130,9 @@ describe('the run frame (13.7.5)', () => {
     const run = await runTool(folderEnv(folder), [], chain);
 
     expect(run.code).toBe(0);
-    expect(run.out).toContain('Set 1: 6 of 6 tokens and 0 of 5 pools are made.');
-    for (const dex of ['Raydium AMM v4', 'Raydium CPMM', 'Orca Whirlpools', 'Raydium CLMM', 'Meteora DLMM']) {
+    expect(run.out).toContain('Set 1: 6 of 6 tokens and 2 of 5 pools are made.');
+    // The Orca and Meteora pools are made now, so only the Raydium pools are missing.
+    for (const dex of ['Raydium AMM v4', 'Raydium CPMM', 'Raydium CLMM']) {
       expect(run.out).toContain(dex);
     }
     expect(run.out).toContain(path.join(folder, 'sets.json'));
@@ -265,7 +269,7 @@ describe('the run frame (13.7.5)', () => {
     const run = await runTool(folderEnv(folder), ['--new-set'], chain);
 
     expect(run.code).toBe(0);
-    expect(run.out).toContain('Set 2: 6 of 6 tokens and 0 of 5 pools are made.');
+    expect(run.out).toContain('Set 2: 6 of 6 tokens and 2 of 5 pools are made.');
     const result = readResultFile(path.join(folder, 'sets.json'));
     expect(result.sets).toHaveLength(2);
     expect(result.sets[0]).toEqual(first);
@@ -525,7 +529,7 @@ describe('the token step (SOLANADEXA-17 AC 6, AC 7, AC 9, AC 11)', () => {
 /** SOLANADEXA-17 AC 9 through a transaction that failed for too little SOL. */
 describe('the too-little-SOL stop of a failed step (SOLANADEXA-17 AC 9, 13.7.6)', () => {
   /** What is still missing after the first two tokens are made: four tokens and five pools. */
-  const NEEDED_AFTER_TWO_TOKENS = 4n * TOKEN_NEEDED + POOLS_NEEDED;
+  const NEEDED_AFTER_TWO_TOKENS = 4n * TOKEN_NEEDED + ALL_POOLS_NEEDED;
 
   /** The system program's logs of a refusal for too few lamports. */
   function insufficientLogs(): string[] {
@@ -870,14 +874,14 @@ describe('the supply of a token (13.7.5, Review finding R1-1 of SOLANADEXA-93)',
       spendTokenAccount(chain, token.mint, address, ONE_MILLION_TOKENS);
     }
 
-    // Only the five pools are missing: 0.88 SOL, plus the 0.01 SOL spare.
+    // Only the three Raydium pools are missing: 0.68 SOL, plus the 0.01 SOL spare.
     chain.balances.set(address, POOLS_NEEDED + 10_000_000n);
 
     const callsBefore = chain.calls.length;
     const run = await runTool(folderEnv(folder), [], chain);
 
     expect(run.code).toBe(0);
-    expect(run.out).toContain('0.880000000 SOL');
+    expect(run.out).toContain('0.680000000 SOL');
     expect(run.out).not.toContain('token with its metadata and supply');
     expect(chain.calls.slice(callsBefore).filter((call) => call.startsWith('mintSupply'))).toEqual([]);
   });

@@ -13,15 +13,23 @@
     "setup": "tsx src/main.ts"
   },
   "devDependencies": {
+    "@types/bn.js": "5.2.0",
     "@types/node": "22.20.5",
     "tsx": "4.23.15",
     "typescript": "6.0.3",
+    "vite": "8.3.8",
     "vitest": "5.1.1"
   },
   "dependencies": {
+    "@coral-xyz/anchor": "0.31.1",
     "@metaplex-foundation/mpl-token-metadata": "4.0.0",
     "@metaplex-foundation/umi": "1.5.1",
+    "@meteora-ag/dlmm": "1.9.14",
+    "@orca-so/common-sdk": "0.7.1",
+    "@orca-so/whirlpools-sdk": "0.22.0",
     "@solana/spl-token": "0.4.15",
-    "@solana/web3.js": "1.99.0"
+    "@solana/web3.js": "1.99.0",
+    "bn.js": "5.2.5",
+    "decimal.js": "10.6.0"
   }
 }
