@@ -189,6 +189,83 @@ class SavedDataNetworkGuardIntegrationTest {
         assertFalse(postgres.password in text, text)
     }
 
+    @Test
+    fun `SOLANADEXA-17 AC 4 a whole start stops on an empty saved value on both networks and changes no table`(output: CapturedOutput) {
+        store.savePools(listOf(pool(1)))
+        store.saveTokens(listOf(token(2)))
+        store.setState(IndexStateKeys.NETWORK, "")
+        store.setState(IndexStateKeys.FIRST_INDEXING_ENDED_AT, at.toString())
+        val before = snapshot()
+
+        for (network in listOf("mainnet", "devnet")) {
+            val failure = assertThrows<SavedDataNetworkException> { startService(startArgs(network)) }
+
+            assertUnknownStartMessage(failure, network, output.out)
+            assertEquals(before, snapshot(), "every table is unchanged after a $network start")
+        }
+    }
+
+    @Test
+    fun `SOLANADEXA-17 AC 4 a whole start stops on an unknown saved text on both networks and changes no table`(output: CapturedOutput) {
+        store.savePools(listOf(pool(1)))
+        store.setState(IndexStateKeys.NETWORK, "hand-edit-7f3c")
+        val before = snapshot()
+
+        for (network in listOf("mainnet", "devnet")) {
+            val failure = assertThrows<SavedDataNetworkException> { startService(startArgs(network)) }
+
+            assertUnknownStartMessage(failure, network, output.out)
+            assertEquals(before, snapshot(), "every table is unchanged after a $network start")
+        }
+    }
+
+    @Test
+    fun `13_6 the other-value message names a saved DEVNET in lower case`() {
+        store.setState(IndexStateKeys.NETWORK, "DEVNET")
+
+        val failure = assertThrows<SavedDataNetworkException> { guard.check(Network.MAINNET) }
+
+        val text = failure.description + " " + failure.action
+        assertTrue("The saved data belongs to devnet, but dexagg.network is mainnet." in text, text)
+        assertFalse("DEVNET" in text, "the message names the saved network in lower case")
+        assertEquals("DEVNET", store.getState(IndexStateKeys.NETWORK), "the saved key keeps its value")
+    }
+
+    private fun startArgs(network: String): Array<String> =
+        arrayOf(
+            "--spring.main.web-application-type=none",
+            "--spring.datasource.url=${postgres.jdbcUrl}",
+            "--spring.datasource.username=${postgres.username}",
+            "--spring.datasource.password=${postgres.password}",
+            "--dexagg.network=$network",
+            "--dexagg.rpc.providers[0].name=free-1",
+            "--dexagg.rpc.providers[0].kind=FREE",
+            "--dexagg.rpc.providers[0].url=http://localhost:1",
+            "--dexagg.rpc.probe-interval=1h",
+        )
+
+    /** The unknown-value stop: the whole content list of 13.6, plain (3.2), and the saved text is not shown. */
+    private fun assertUnknownStartMessage(
+        failure: SavedDataNetworkException,
+        chosenNetwork: String,
+        output: String,
+    ) {
+        val text = failure.description + " " + failure.action
+        assertTrue("APPLICATION FAILED TO START" in output, output)
+        assertTrue("The saved network value is not mainnet or devnet" in output, output)
+        assertTrue("cannot tell which network the saved data belongs to" in output, output)
+        assertTrue("Each network needs its own database" in output, output)
+        assertTrue("dexagg.network is $chosenNetwork" in failure.description, text)
+        assertTrue("dexagg.network" in text, text)
+        assertTrue("spring.datasource.url" in text, text)
+        assertTrue("the key network of the table dexagg.index_state" in text, text)
+        assertTrue("must hold mainnet or devnet" in text, text)
+        assertFalse("SavedDataNetworkException" in output, output)
+        assertFalse("hand-edit-7f3c" in output, output)
+        assertFalse(postgres.jdbcUrl in text, text)
+        assertFalse(postgres.password in text, text)
+    }
+
     /** Every row of the saved-data tables, as sorted text, to check that a start changed nothing. */
     private fun snapshot(): Map<String, List<List<String>>> = listOf("pool", "token", "index_state").associateWith { rows(it) }
 
